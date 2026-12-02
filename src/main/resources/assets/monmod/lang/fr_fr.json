@@ -1,0 +1,12 @@
+{
+  "itemGroup.monmod": "Mon Mod",
+  "key.categories.monmod": "Mon Mod",
+  "key.monmod.transformation_wheel": "Roue des transformations",
+  "screen.monmod.transformation_wheel": "Transformations",
+  "screen.monmod.wheel.cancel": "Annuler",
+  "screen.monmod.wheel.detransform": "Détransformer",
+  "transformation.monmod.v1": "V1",
+  "message.monmod.transformed": "Transformation : %s",
+  "message.monmod.detransformed": "Transformation terminée",
+  "hud.monmod.transformation": "Transformation : %s"
+}

@@ -9,5 +9,15 @@
   "monmod.configuration.items": "Item List",
   "monmod.configuration.logDirtBlock": "Log Dirt Block",
   "monmod.configuration.magicNumberIntroduction": "Magic Number Text",
-  "monmod.configuration.magicNumber": "Magic Number"
+  "monmod.configuration.magicNumber": "Magic Number",
+
+  "key.categories.monmod": "Mon Mod",
+  "key.monmod.transformation_wheel": "Transformation wheel",
+  "screen.monmod.transformation_wheel": "Transformations",
+  "screen.monmod.wheel.cancel": "Cancel",
+  "screen.monmod.wheel.detransform": "Revert",
+  "transformation.monmod.v1": "V1",
+  "message.monmod.transformed": "Transformed: %s",
+  "message.monmod.detransformed": "Transformation ended",
+  "hud.monmod.transformation": "Transformation: %s"
 }
