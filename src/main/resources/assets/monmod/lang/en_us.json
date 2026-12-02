@@ -1,0 +1,13 @@
+{
+  "itemGroup.monmod": "Mon Mod Tab",
+  "block.monmod.example_block": "Example Block",
+  "item.monmod.example_item": "Example Item",
+
+  "monmod.configuration.title": "Mon Mod Configs",
+  "monmod.configuration.section.monmod.common.toml": "Mon Mod Configs",
+  "monmod.configuration.section.monmod.common.toml.title": "Mon Mod Configs",
+  "monmod.configuration.items": "Item List",
+  "monmod.configuration.logDirtBlock": "Log Dirt Block",
+  "monmod.configuration.magicNumberIntroduction": "Magic Number Text",
+  "monmod.configuration.magicNumber": "Magic Number"
+}
