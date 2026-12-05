@@ -20,11 +20,13 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -301,6 +303,24 @@ public final class V1MovementClient {
         dashTicks = V1Movement.DASH_TICKS;
         DASH_START.put(player.getId(), player.tickCount);
         PacketDistributor.sendToServer(DashPayload.INSTANCE);
+    }
+
+    /**
+     * Clic gauche (touche pour casser) main vide en V1 : coup de poing, sauf si on vise un bloc,
+     * pour pouvoir toujours casser.
+     */
+    @SubscribeEvent
+    static void onAttackKey(InputEvent.InteractionKeyMappingTriggered event) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (!event.isAttack() || player == null || !isV1(player) || player.isSpectator()
+                || !player.getMainHandItem().isEmpty()
+                || (mc.hitResult != null && mc.hitResult.getType() == HitResult.Type.BLOCK)) {
+            return;
+        }
+        event.setCanceled(true);
+        event.setSwingHand(false); // tryPunch fait déjà le swing
+        tryPunch(player);
     }
 
     /**

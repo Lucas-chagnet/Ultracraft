@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.ultracraft.Ultracraft;
 import com.ultracraft.movement.V1Movement;
+import com.ultracraft.network.ParryPayload;
 import com.ultracraft.transformation.ModAttachments;
 
 import net.minecraft.core.particles.ParticleTypes;
@@ -24,6 +25,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
  * Coup de poing de V1 (côté serveur) : frappe l'ennemi en face, et renvoie les projectiles
@@ -110,6 +112,7 @@ public final class V1Punch {
         }
         if (any) {
             player.heal(PARRY_HEAL);
+            PacketDistributor.sendToPlayersTrackingEntityAndSelf(player, new ParryPayload(player.getId()));
             level.playSound(null, player.getX(), player.getY(), player.getZ(),
                     SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.6F, 1.8F);
         }

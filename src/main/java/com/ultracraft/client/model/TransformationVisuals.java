@@ -32,6 +32,7 @@ public final class TransformationVisuals {
      * @param wallSlideAnimations noms possibles de l'animation de glissade contre un mur (en boucle)
      * @param slideAnimations     noms possibles de l'animation de glissade au sol (en boucle)
      * @param attackSpeed         vitesse de l'animation de coup (2.5 = 250 %)
+     * @param parryAnimations     noms possibles de l'animation de parry (jouée quand un projectile est renvoyé)
      * @param mirrored            modèle dessiné en miroir (gauche et droite inversées, animations comprises)
      */
     public record Visual(float scale,
@@ -52,7 +53,8 @@ public final class TransformationVisuals {
                          List<String> wallSlideAnimations,
                          List<String> slideAnimations,
                          float attackSpeed,
-                         boolean mirrored) {
+                         boolean mirrored,
+                         List<String> parryAnimations) {
 
         public BbAnimation idle(BbModel model) {
             return find(model, idleAnimations);
@@ -76,6 +78,10 @@ public final class TransformationVisuals {
 
         public BbAnimation slide(BbModel model) {
             return find(model, slideAnimations);
+        }
+
+        public BbAnimation parry(BbModel model) {
+            return find(model, parryAnimations);
         }
 
         public BbAnimation wallSlide(BbModel model) {
@@ -115,7 +121,8 @@ public final class TransformationVisuals {
                 List.of("wallslide", "wall_slide"),
                 List.of("slide", "glissade"),
                 2.5F,
-                true));
+                true,
+                List.of("parry")));
     }
 
     private TransformationVisuals() {

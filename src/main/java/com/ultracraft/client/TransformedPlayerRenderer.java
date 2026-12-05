@@ -122,6 +122,8 @@ public final class TransformedPlayerRenderer {
         final OneShotState wallJump = new OneShotState(0.05F, 0.05F, 0.2F, false);
         /** Coup (poing ou clic gauche) : rejoué à chaque coup, fondus très courts. */
         final OneShotState attack = new OneShotState(0.04F, 0F, 0.12F, false);
+        /** Parry réussi : joué par-dessus le coup. */
+        final OneShotState parry = new OneShotState(0.03F, 0F, 0.15F, false);
         final LoopState wallSlide = new LoopState(0.1F, 0.15F);
         /** Glissade au sol : fondu rapide, la glissade démarre instantanément. */
         final LoopState slide = new LoopState(0.08F, 0.12F);
@@ -241,7 +243,7 @@ public final class TransformedPlayerRenderer {
         // glissade murale, glissade au sol, wall jump, dash. La tête n'y est jamais animée : elle suit le regard.
         Overlays overlays = OVERLAYS.computeIfAbsent(player.getId(), k -> new Overlays());
         List<Map<BbModel.Bone, float[]>> overlayPoses = new ArrayList<>();
-        float[] overlayWeights = new float[5];
+        float[] overlayWeights = new float[6];
         float overlayTotal = 0F;
 
         BbAnimation wallSlide = visual.wallSlide(model);
@@ -296,6 +298,17 @@ public final class TransformedPlayerRenderer {
         }
         overlayPoses.add(attackPose);
 
+        // Parry réussi : par-dessus le coup
+        BbAnimation parry = visual.parry(model);
+        Map<BbModel.Bone, float[]> parryPose = new HashMap<>();
+        if (parry != null) {
+            overlayWeights[5] = overlays.parry.update(ParryEffects.parryStartTick(player), ageTicks, parry.length());
+            if (overlayWeights[5] > 0F) {
+                parry.pose(model, overlays.parry.animTime, visual.headBone(), parryPose);
+            }
+        }
+        overlayPoses.add(parryPose);
+
         // Pendant la glissade, le corps reste tourné dans le sens de la glissade : bouger la caméra
         // ne tourne que la tête (dans une limite), comme si V1 regardait autour de lui.
         Float slideYaw = V1MovementClient.slideYaw(player);
@@ -330,14 +343,17 @@ public final class TransformedPlayerRenderer {
                 // que la vitesse d'animation vanilla, qui diminue lentement après l'arrêt)
                 double moved = Math.sqrt(Mth.square(player.getX() - player.xo) + Mth.square(player.getZ() - player.zo));
                 // Le coup ne coupe pas la course : il se joue sur le haut du corps pendant que les jambes courent
-                float w = state.update(moved > MOVING_THRESHOLD, overlayTotal - overlayWeights[4] > 0F,
+                float w = state.update(moved > MOVING_THRESHOLD,
+                        overlayTotal - overlayWeights[4] - overlayWeights[5] > 0F,
                         ageSeconds, phase, run.length(), visual.runSpeed());
                 run.pose(model, state.runTime, visual.headBone(), runPose);
                 if (w > 0F) {
-                    model.removeFromPose(visual.rightLegBone(), attackPose);
-                    model.removeFromPose(visual.leftLegBone(), attackPose);
-                    // le coup se donne avec le bras droit du modèle : l'autre bras continue de courir
-                    model.removeFromPose(visual.leftArmBone(), attackPose);
+                    for (Map<BbModel.Bone, float[]> pose : List.of(attackPose, parryPose)) {
+                        model.removeFromPose(visual.rightLegBone(), pose);
+                        model.removeFromPose(visual.leftLegBone(), pose);
+                        // le coup se donne avec le bras droit du modèle : l'autre bras continue de courir
+                        model.removeFromPose(visual.leftArmBone(), pose);
+                    }
                 }
                 BbModel.Bone headBone = visual.headBone() == null ? null : model.bone(visual.headBone());
                 if (headBone != null && idlePose.containsKey(headBone)) {
@@ -396,6 +412,7 @@ public final class TransformedPlayerRenderer {
 
     /** Fondu de l'animation de coup sur le bras en vue 1re personne. */
     private static final OneShotState FIRST_PERSON_ATTACK = new OneShotState(0.04F, 0F, 0.12F, false);
+    private static final OneShotState FIRST_PERSON_PARRY = new OneShotState(0.03F, 0F, 0.15F, false);
     /** Hauteur des yeux de V1 au-dessus du pivot de sa tête (pixels Blockbench). */
     private static final float FIRST_PERSON_EYE_ABOVE_HEAD_PIVOT = 1.5F;
     /** Hauteur du bras à l'écran pendant un coup en 1re personne (blocs). */
@@ -439,9 +456,18 @@ public final class TransformedPlayerRenderer {
                 attack.pose(model, FIRST_PERSON_ATTACK.animTime * speed, visual.headBone(), attackPose);
             }
         }
-        model.blendPoses(idlePose, idlePose, 0F, List.of(attackPose), new float[] { w });
+        Map<BbModel.Bone, float[]> parryPose = new HashMap<>();
+        float wParry = 0F;
+        BbAnimation parry = visual.parry(model);
+        if (parry != null) {
+            wParry = FIRST_PERSON_PARRY.update(ParryEffects.parryStartTick(player), ageTicks, parry.length());
+            if (wParry > 0F) {
+                parry.pose(model, FIRST_PERSON_PARRY.animTime, visual.headBone(), parryPose);
+            }
+        }
+        model.blendPoses(idlePose, idlePose, 0F, List.of(attackPose, parryPose), new float[] { w, wParry });
 
-        if (FIRST_PERSON_ATTACK.weight > 0F) {
+        if (FIRST_PERSON_ATTACK.weight > 0F || FIRST_PERSON_PARRY.weight > 0F) {
             // Pendant un coup : le bras est dessiné à sa vraie place sur le corps de V1, la caméra
             // à la place de ses yeux. Un coup de poing vers l'avant arrive alors devant l'écran.
             String bone = right ? visual.rightArmBone() : visual.leftArmBone();

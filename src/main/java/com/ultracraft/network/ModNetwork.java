@@ -2,6 +2,7 @@ package com.ultracraft.network;
 
 import com.ultracraft.Ultracraft;
 import com.ultracraft.client.ClientTransformationData;
+import com.ultracraft.client.ParryEffects;
 import com.ultracraft.client.V1MovementClient;
 import com.ultracraft.combat.V1Punch;
 import com.ultracraft.movement.V1MovementServer;
@@ -64,6 +65,8 @@ public final class ModNetwork {
                         V1Punch.onPunch(player);
                     }
                 });
+        registrar.playToClient(ParryPayload.TYPE, ParryPayload.STREAM_CODEC,
+                (payload, context) -> ParryEffects.onParry(payload.entityId()));
         registrar.playToClient(SlideStatePayload.TYPE, SlideStatePayload.STREAM_CODEC,
                 (payload, context) -> V1MovementClient.onRemoteSlide(payload.entityId(), payload.sliding()));
     }
