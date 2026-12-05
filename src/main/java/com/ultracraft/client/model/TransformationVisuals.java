@@ -31,6 +31,8 @@ public final class TransformationVisuals {
      * @param wallJumpAnimations  noms possibles de l'animation de wall jump (jouée une fois)
      * @param wallSlideAnimations noms possibles de l'animation de glissade contre un mur (en boucle)
      * @param slideAnimations     noms possibles de l'animation de glissade au sol (en boucle)
+     * @param attackSpeed         vitesse de l'animation de coup (2.5 = 250 %)
+     * @param mirrored            modèle dessiné en miroir (gauche et droite inversées, animations comprises)
      */
     public record Visual(float scale,
                          String headBone,
@@ -48,7 +50,9 @@ public final class TransformationVisuals {
                          List<String> dashAnimations,
                          List<String> wallJumpAnimations,
                          List<String> wallSlideAnimations,
-                         List<String> slideAnimations) {
+                         List<String> slideAnimations,
+                         float attackSpeed,
+                         boolean mirrored) {
 
         public BbAnimation idle(BbModel model) {
             return find(model, idleAnimations);
@@ -100,7 +104,7 @@ public final class TransformationVisuals {
                 "harmsgauche", new float[] { 1.9F, 10.8F, -1.7F },
                 List.of("idle"),
                 List.of("course", "run", "walk"),
-                List.of("coup", "attack", "animation"),
+                List.of("hit", "punch", "coup", "attack", "animation"),
                 1.3F,
                 0.25F,
                 List.of("cou"),
@@ -109,7 +113,9 @@ public final class TransformationVisuals {
                 List.of("dash"),
                 List.of("walljump", "wall_jump"),
                 List.of("wallslide", "wall_slide"),
-                List.of("slide", "glissade")));
+                List.of("slide", "glissade"),
+                2.5F,
+                true));
     }
 
     private TransformationVisuals() {

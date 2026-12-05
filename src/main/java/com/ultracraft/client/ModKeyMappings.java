@@ -35,6 +35,14 @@ public final class ModKeyMappings {
             GLFW.GLFW_KEY_V,
             CATEGORY);
 
+    /** Coup de poing de V1 (G par défaut : F sert déjà à échanger les mains). */
+    public static final KeyMapping PUNCH = new KeyMapping(
+            "key.ultracraft.punch",
+            KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_G,
+            CATEGORY);
+
     private ModKeyMappings() {
     }
 }

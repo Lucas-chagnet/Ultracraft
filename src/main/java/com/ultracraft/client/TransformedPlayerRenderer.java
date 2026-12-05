@@ -13,17 +13,21 @@ import com.ultracraft.client.model.BbModel;
 import com.ultracraft.client.model.TransformationModels;
 import com.ultracraft.client.model.TransformationVisuals;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderArmEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 
 /** Remplace l'apparence du joueur par le modèle de sa transformation. */
@@ -116,6 +120,8 @@ public final class TransformedPlayerRenderer {
         final OneShotState dash = new OneShotState(0.05F, 0.1F, 0.15F, true);
         /** Wall jump : rejoué depuis le début à chaque saut. */
         final OneShotState wallJump = new OneShotState(0.05F, 0.05F, 0.2F, false);
+        /** Coup (poing ou clic gauche) : rejoué à chaque coup, fondus très courts. */
+        final OneShotState attack = new OneShotState(0.04F, 0F, 0.12F, false);
         final LoopState wallSlide = new LoopState(0.1F, 0.15F);
         /** Glissade au sol : fondu rapide, la glissade démarre instantanément. */
         final LoopState slide = new LoopState(0.08F, 0.12F);
@@ -235,7 +241,7 @@ public final class TransformedPlayerRenderer {
         // glissade murale, glissade au sol, wall jump, dash. La tête n'y est jamais animée : elle suit le regard.
         Overlays overlays = OVERLAYS.computeIfAbsent(player.getId(), k -> new Overlays());
         List<Map<BbModel.Bone, float[]>> overlayPoses = new ArrayList<>();
-        float[] overlayWeights = new float[4];
+        float[] overlayWeights = new float[5];
         float overlayTotal = 0F;
 
         BbAnimation wallSlide = visual.wallSlide(model);
@@ -278,6 +284,18 @@ public final class TransformedPlayerRenderer {
         }
         overlayPoses.add(dashPose);
 
+        // Coup (poing ou clic gauche) : tout en haut, joué à la vitesse réglée
+        BbAnimation attack = visual.attack(model);
+        Map<BbModel.Bone, float[]> attackPose = new HashMap<>();
+        if (attack != null) {
+            float speed = visual.attackSpeed();
+            overlayWeights[4] = overlays.attack.update(attackStartTick(player), ageTicks, attack.length() / speed);
+            if (overlayWeights[4] > 0F) {
+                attack.pose(model, overlays.attack.animTime * speed, visual.headBone(), attackPose);
+            }
+        }
+        overlayPoses.add(attackPose);
+
         // Pendant la glissade, le corps reste tourné dans le sens de la glissade : bouger la caméra
         // ne tourne que la tête (dans une limite), comme si V1 regardait autour de lui.
         Float slideYaw = V1MovementClient.slideYaw(player);
@@ -311,8 +329,16 @@ public final class TransformedPlayerRenderer {
                 // Vrai déplacement horizontal du dernier tick (réagit plus vite et plus régulièrement
                 // que la vitesse d'animation vanilla, qui diminue lentement après l'arrêt)
                 double moved = Math.sqrt(Mth.square(player.getX() - player.xo) + Mth.square(player.getZ() - player.zo));
-                float w = state.update(moved > MOVING_THRESHOLD, overlayTotal > 0F, ageSeconds, phase, run.length(), visual.runSpeed());
+                // Le coup ne coupe pas la course : il se joue sur le haut du corps pendant que les jambes courent
+                float w = state.update(moved > MOVING_THRESHOLD, overlayTotal - overlayWeights[4] > 0F,
+                        ageSeconds, phase, run.length(), visual.runSpeed());
                 run.pose(model, state.runTime, visual.headBone(), runPose);
+                if (w > 0F) {
+                    model.removeFromPose(visual.rightLegBone(), attackPose);
+                    model.removeFromPose(visual.leftLegBone(), attackPose);
+                    // le coup se donne avec le bras droit du modèle : l'autre bras continue de courir
+                    model.removeFromPose(visual.leftArmBone(), attackPose);
+                }
                 BbModel.Bone headBone = visual.headBone() == null ? null : model.bone(visual.headBone());
                 if (headBone != null && idlePose.containsKey(headBone)) {
                     runPose.put(headBone, idlePose.get(headBone)); // la tête garde l'idle
@@ -323,20 +349,11 @@ public final class TransformedPlayerRenderer {
             idle.apply(model, ageSeconds * visual.idleSpeed(), 1F);
         }
 
-        // Coup : l'animation remplace la pose des os qu'elle anime, et se joue en entier
-        BbAnimation attack = visual.attack(model);
-        if (attack != null) {
-            float elapsed = attackElapsedSeconds(player, partialTick);
-            if (elapsed >= 0 && elapsed <= Math.max(attack.length(), 0.25F)) {
-                model.resetBones(attack.tracks().keySet());
-                attack.apply(model, elapsed, 1F);
-            }
-        }
-
         // La tête suit le regard ; certains os enfants (le cou) restent fixes
         BbModel.Bone head = visual.headBone() == null ? null : model.bone(visual.headBone());
         if (head != null) {
-            head.setLook(headPitch, -netHeadYaw, visual.headPivot());
+            // en miroir, tourner la tête d'un côté demande la rotation inverse
+            head.setLook(headPitch, visual.mirrored() ? netHeadYaw : -netHeadYaw, visual.headPivot());
             for (String name : visual.fixedUnderHead()) {
                 BbModel.Bone bone = model.bone(name);
                 if (bone != null) {
@@ -349,13 +366,17 @@ public final class TransformedPlayerRenderer {
         poseStack.mulPose(Axis.YP.rotationDegrees(-bodyYaw)); // le modèle Blockbench regarde vers +Z
         float scale = visual.scale() / 16F;
         poseStack.scale(scale, scale, scale);
+        if (visual.mirrored()) {
+            poseStack.scale(-1F, 1F, 1F); // gauche et droite inversées
+        }
         model.render(poseStack, event.getMultiBufferSource().getBuffer(RenderType.entityCutoutNoCull(model.texture())),
                 event.getPackedLight(), LivingEntityRenderer.getOverlayCoords(player, 0F));
         poseStack.popPose();
     }
 
     /** Secondes depuis le début du dernier coup, ou -1 si aucun. */
-    private static float attackElapsedSeconds(Player player, float partialTick) {
+    /** Tick du début du dernier coup (bras qui part : coup de poing ou clic gauche), ou null. */
+    private static Integer attackStartTick(Player player) {
         if (player.swinging) {
             int start = player.tickCount - Math.max(player.swingTime, 0);
             Integer known = ATTACK_START.get(player.getId());
@@ -364,15 +385,94 @@ public final class TransformedPlayerRenderer {
             }
         }
         Integer start = ATTACK_START.get(player.getId());
-        if (start == null || start > player.tickCount) {
+        if (start != null && start > player.tickCount) {
             ATTACK_START.remove(player.getId());
-            return -1;
+            return null;
         }
-        return (player.tickCount - start + partialTick) / 20F;
+        return start;
     }
 
     // ------------------------------------------------------------------ 1re personne : les mains
 
+    /** Fondu de l'animation de coup sur le bras en vue 1re personne. */
+    private static final OneShotState FIRST_PERSON_ATTACK = new OneShotState(0.04F, 0F, 0.12F, false);
+    /** Hauteur des yeux de V1 au-dessus du pivot de sa tête (pixels Blockbench). */
+    private static final float FIRST_PERSON_EYE_ABOVE_HEAD_PIVOT = 1.5F;
+    /** Hauteur du bras à l'écran pendant un coup en 1re personne (blocs). */
+    private static final float FIRST_PERSON_ARM_UP = 0.18F;
+
+    /**
+     * Main principale vide : on dessine nous-mêmes le bras, sans le mouvement de bras vanilla,
+     * pour y jouer l'animation de coup du modèle (sinon les deux mouvements s'additionneraient).
+     */
+    @SubscribeEvent
+    static void onRenderHand(RenderHandEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        AbstractClientPlayer player = mc.player;
+        if (player == null || event.getHand() != InteractionHand.MAIN_HAND || !event.getItemStack().isEmpty()
+                || player.isInvisible()) {
+            return;
+        }
+        String id = ClientTransformationData.get(player.getId());
+        BbModel model = id.isEmpty() ? null : TransformationModels.get(id);
+        TransformationVisuals.Visual visual = id.isEmpty() ? null : TransformationVisuals.get(id);
+        if (model == null || visual == null) {
+            return;
+        }
+        boolean right = player.getMainArm() == HumanoidArm.RIGHT;
+        float ageTicks = player.tickCount + event.getPartialTick();
+
+        // Le bras part de sa pose idle (figée) et se mélange vers l'animation de coup
+        model.resetPose();
+        Map<BbModel.Bone, float[]> idlePose = new HashMap<>();
+        BbAnimation idle = visual.idle(model);
+        if (idle != null) {
+            idle.pose(model, 0F, visual.headBone(), idlePose);
+        }
+        Map<BbModel.Bone, float[]> attackPose = new HashMap<>();
+        float w = 0F;
+        BbAnimation attack = visual.attack(model);
+        if (attack != null) {
+            float speed = visual.attackSpeed();
+            w = FIRST_PERSON_ATTACK.update(attackStartTick(player), ageTicks, attack.length() / speed);
+            if (w > 0F) {
+                attack.pose(model, FIRST_PERSON_ATTACK.animTime * speed, visual.headBone(), attackPose);
+            }
+        }
+        model.blendPoses(idlePose, idlePose, 0F, List.of(attackPose), new float[] { w });
+
+        if (FIRST_PERSON_ATTACK.weight > 0F) {
+            // Pendant un coup : le bras est dessiné à sa vraie place sur le corps de V1, la caméra
+            // à la place de ses yeux. Un coup de poing vers l'avant arrive alors devant l'écran.
+            String bone = right ? visual.rightArmBone() : visual.leftArmBone();
+            if (bone == null || model.bone(bone) == null) {
+                return;
+            }
+            PoseStack poseStack = event.getPoseStack();
+            poseStack.pushPose();
+            poseStack.translate(0F, FIRST_PERSON_ARM_UP, 0F); // un peu plus haut pour bien voir le coup
+            poseStack.mulPose(Axis.YP.rotationDegrees(180F)); // le modèle regarde vers +Z, la caméra vers -Z
+            float scale = visual.scale() / 16F;
+            poseStack.scale(scale, scale, scale);
+            if (visual.mirrored()) {
+                poseStack.scale(-1F, 1F, 1F); // le bras animé passe de l'autre côté
+            }
+            // Caméra aux yeux de V1 (un peu au-dessus du pivot de la tête), pas à ceux du joueur vanilla
+            float[] eye = visual.headPivot();
+            poseStack.translate(-eye[0], -(eye[1] + FIRST_PERSON_EYE_ABOVE_HEAD_PIVOT), -eye[2]);
+            model.renderBone(bone, poseStack,
+                    event.getMultiBufferSource().getBuffer(RenderType.entityCutoutNoCull(model.texture())),
+                    event.getPackedLight(), OverlayTexture.NO_OVERLAY);
+            poseStack.popPose();
+            event.setCanceled(true);
+            return;
+        }
+
+        // Hors des coups : main vide, rien à l'écran
+        event.setCanceled(true);
+    }
+
+    /** Bras dessiné par Minecraft dans les autres cas (ex : en tenant une carte). */
     @SubscribeEvent
     static void onRenderArm(RenderArmEvent event) {
         AbstractClientPlayer player = event.getPlayer();
@@ -385,28 +485,42 @@ public final class TransformedPlayerRenderer {
         if (model == null || visual == null) {
             return;
         }
-        boolean right = event.getArm() == HumanoidArm.RIGHT;
+        model.resetPose();
+        // event.getArm() est le côté de l'écran : en miroir, c'est l'os du bras opposé qui s'y trouve
+        boolean rightSide = event.getArm() == HumanoidArm.RIGHT;
+        if (renderArm(model, visual, rightSide != visual.mirrored(), event.getPoseStack(),
+                event.getMultiBufferSource(), event.getPackedLight())) {
+            event.setCanceled(true);
+        }
+    }
+
+    /**
+     * Dessine un bras du modèle, avec la pose déjà appliquée. Faux si le modèle n'a pas ce bras.
+     */
+    private static boolean renderArm(BbModel model, TransformationVisuals.Visual visual, boolean right,
+                                     PoseStack poseStack, MultiBufferSource buffers, int light) {
         String bone = right ? visual.rightArmBone() : visual.leftArmBone();
         float[] shoulder = right ? visual.rightShoulder() : visual.leftShoulder();
         if (bone == null || shoulder == null || model.bone(bone) == null) {
-            return;
+            return false;
         }
-        event.setCanceled(true);
-
-        model.resetPose();
-        PoseStack poseStack = event.getPoseStack();
+        // `right` désigne l'os ; en miroir il est dessiné du côté opposé
+        boolean rightSide = right != visual.mirrored();
         poseStack.pushPose();
         // Même point d'accroche que le bras vanilla (épaule à x = ±5, y = 2 pixels)
-        poseStack.translate((right ? -5F : 5F) / 16F, 2F / 16F, 0F);
+        poseStack.translate((rightSide ? -5F : 5F) / 16F, 2F / 16F, 0F);
         float scale = visual.handScale() / 16F;
         poseStack.scale(scale, scale, scale);
         poseStack.scale(-1F, -1F, 1F); // repère Minecraft -> repère Blockbench
         // Le bras du modèle est à l'horizontale (T-pose) : on le fait pendre vers le bas
-        poseStack.mulPose(Axis.ZP.rotationDegrees(right ? 90F : -90F));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(rightSide ? 90F : -90F));
+        if (visual.mirrored()) {
+            poseStack.scale(-1F, 1F, 1F);
+        }
         poseStack.translate(-shoulder[0], -shoulder[1], -shoulder[2]);
-        model.renderBone(bone, poseStack,
-                event.getMultiBufferSource().getBuffer(RenderType.entityCutoutNoCull(model.texture())),
-                event.getPackedLight(), OverlayTexture.NO_OVERLAY);
+        model.renderBone(bone, poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(model.texture())),
+                light, OverlayTexture.NO_OVERLAY);
         poseStack.popPose();
+        return true;
     }
 }

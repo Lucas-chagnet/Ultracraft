@@ -3,6 +3,7 @@ package com.ultracraft.network;
 import com.ultracraft.Ultracraft;
 import com.ultracraft.client.ClientTransformationData;
 import com.ultracraft.client.V1MovementClient;
+import com.ultracraft.combat.V1Punch;
 import com.ultracraft.movement.V1MovementServer;
 import com.ultracraft.transformation.TransformationManager;
 
@@ -55,6 +56,12 @@ public final class ModNetwork {
                 (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player) {
                         V1MovementServer.onSlide(player, payload.sliding());
+                    }
+                });
+        registrar.playToServer(PunchPayload.TYPE, PunchPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Punch.onPunch(player);
                     }
                 });
         registrar.playToClient(SlideStatePayload.TYPE, SlideStatePayload.STREAM_CODEC,

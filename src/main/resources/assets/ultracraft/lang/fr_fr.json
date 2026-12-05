@@ -11,5 +11,6 @@
   "message.ultracraft.no_armor": "Impossible de porter une armure en étant transformé",
   "hud.ultracraft.transformation": "Transformation : %s",
   "key.ultracraft.dash": "Dash (V1)",
-  "key.ultracraft.slide": "Glissade (V1)"
+  "key.ultracraft.slide": "Glissade (V1)",
+  "key.ultracraft.punch": "Coup de poing (V1)"
 }

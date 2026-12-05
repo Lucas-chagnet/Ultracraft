@@ -68,6 +68,21 @@ public final class BbModel {
         return bonesByName.get(name);
     }
 
+    /** Retire d'une pose un os et tous ses enfants (ils prendront la pose des couches en dessous). */
+    public void removeFromPose(String name, Map<Bone, float[]> pose) {
+        Bone bone = name == null ? null : bonesByName.get(name);
+        if (bone != null) {
+            removeTree(bone, pose);
+        }
+    }
+
+    private static void removeTree(Bone bone, Map<Bone, float[]> pose) {
+        pose.remove(bone);
+        for (Bone child : bone.children) {
+            removeTree(child, pose);
+        }
+    }
+
     /** Remet toutes les poses animées à zéro (à appeler avant chaque image). */
     public void resetPose() {
         bonesByName.values().forEach(Bone::reset);

@@ -6,14 +6,17 @@ import java.util.Map;
 import java.util.Set;
 
 import com.ultracraft.Ultracraft;
+import com.ultracraft.combat.V1Punch;
 import com.ultracraft.movement.V1Movement;
 import com.ultracraft.network.DashPayload;
+import com.ultracraft.network.PunchPayload;
 import com.ultracraft.network.SlidePayload;
 import com.ultracraft.network.WallJumpPayload;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
@@ -44,6 +47,8 @@ public final class V1MovementClient {
     /** Wall jumps faits depuis le dernier contact avec le sol. */
     private static int wallJumps;
     private static boolean wasJumping;
+    /** Ticks avant de pouvoir redonner un coup de poing. */
+    private static int punchCooldown;
     private static boolean sliding;
     private static double slideX;
     private static double slideZ;
@@ -69,14 +74,21 @@ public final class V1MovementClient {
             stopSlide(player);
             dashTicks = 0;
             stamina = V1Movement.STAMINA_MAX;
-            while (ModKeyMappings.DASH.consumeClick()) {
-                // touche ignorée quand on n'est pas V1
+            while (ModKeyMappings.DASH.consumeClick() | ModKeyMappings.PUNCH.consumeClick()) {
+                // touches ignorées quand on n'est pas V1
             }
             return;
         }
 
         while (ModKeyMappings.DASH.consumeClick()) {
             tryDash(player);
+        }
+
+        if (punchCooldown > 0) {
+            punchCooldown--;
+        }
+        while (ModKeyMappings.PUNCH.consumeClick()) {
+            tryPunch(player);
         }
 
         if (dashTicks > 0) {
@@ -289,6 +301,19 @@ public final class V1MovementClient {
         dashTicks = V1Movement.DASH_TICKS;
         DASH_START.put(player.getId(), player.tickCount);
         PacketDistributor.sendToServer(DashPayload.INSTANCE);
+    }
+
+    /**
+     * Coup de poing : le bras part tout de suite (swing, visible aussi par les autres joueurs),
+     * le serveur s'occupe des dégâts et du parry.
+     */
+    private static void tryPunch(LocalPlayer player) {
+        if (punchCooldown > 0) {
+            return;
+        }
+        punchCooldown = V1Punch.COOLDOWN_TICKS;
+        player.swing(InteractionHand.MAIN_HAND);
+        PacketDistributor.sendToServer(PunchPayload.INSTANCE);
     }
 
     /** Le serveur recale notre endurance. */

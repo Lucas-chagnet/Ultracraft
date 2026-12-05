@@ -20,5 +20,6 @@
   "message.ultracraft.no_armor": "You cannot wear armor while transformed",
   "hud.ultracraft.transformation": "Transformation: %s",
   "key.ultracraft.dash": "Dash (V1)",
-  "key.ultracraft.slide": "Slide (V1)"
+  "key.ultracraft.slide": "Slide (V1)",
+  "key.ultracraft.punch": "Punch (V1)"
 }
