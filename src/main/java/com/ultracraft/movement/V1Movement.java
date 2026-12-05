@@ -30,6 +30,11 @@ public final class V1Movement {
     /** Invulnérabilité donnée par le dash (un peu plus longue que le dash). */
     public static final int DASH_INVULNERABLE_TICKS = 7;
 
+    /** Vitesse de la glissade (le sprint vanilla fait environ 0,28). */
+    public static final double SLIDE_SPEED = 0.55;
+    /** Vitesse horizontale d'un saut pendant la glissade (slide-jump : saut en longueur). */
+    public static final double SLIDE_JUMP_SPEED = 0.75;
+
     /** Nombre de wall jumps avant de devoir retoucher le sol. */
     public static final int WALL_JUMPS_MAX = 3;
     /** Vitesse verticale d'un wall jump (un saut normal = 0,42). */

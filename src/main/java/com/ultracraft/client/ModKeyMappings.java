@@ -27,6 +27,14 @@ public final class ModKeyMappings {
             GLFW.GLFW_KEY_LEFT_ALT,
             CATEGORY);
 
+    /** Glissade de V1, à maintenir (V par défaut : Ctrl et Maj sont déjà pris par le sprint et l'accroupi). */
+    public static final KeyMapping SLIDE = new KeyMapping(
+            "key.ultracraft.slide",
+            KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_V,
+            CATEGORY);
+
     private ModKeyMappings() {
     }
 }

@@ -6,11 +6,13 @@ import java.util.UUID;
 
 import com.ultracraft.Ultracraft;
 import com.ultracraft.network.DashStartPayload;
+import com.ultracraft.network.SlideStatePayload;
 import com.ultracraft.network.StaminaPayload;
 import com.ultracraft.network.WallJumpStartPayload;
 import com.ultracraft.transformation.ModAttachments;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Pose;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingFallEvent;
@@ -28,6 +30,7 @@ public final class V1MovementServer {
     private static final class State {
         float stamina = V1Movement.STAMINA_MAX;
         int invulnerableTicks;
+        boolean sliding;
     }
 
     private static final Map<UUID, State> STATES = new HashMap<>();
@@ -68,6 +71,14 @@ public final class V1MovementServer {
         }
     }
 
+    /** Le client commence ou arrête de glisser : on prévient les autres joueurs pour l'animation. */
+    public static void onSlide(ServerPlayer player, boolean sliding) {
+        if (isV1(player) || !sliding) {
+            state(player).sliding = sliding;
+            PacketDistributor.sendToPlayersTrackingEntity(player, new SlideStatePayload(player.getId(), sliding));
+        }
+    }
+
     /** Comme dans Ultrakill, V1 ne prend pas de dégâts de chute. */
     @SubscribeEvent
     static void onFall(LivingFallEvent event) {
@@ -87,6 +98,14 @@ public final class V1MovementServer {
         }
         if (state.invulnerableTicks > 0) {
             state.invulnerableTicks--;
+        }
+        if (!isV1(player)) {
+            state.sliding = false;
+        }
+        if (state.sliding) {
+            // Hitbox basse (comme en rampant) : on passe dans les trous d'un bloc de haut.
+            // Une fois la glissade finie, Minecraft garde cette pose tant qu'on ne peut pas se relever.
+            player.setPose(Pose.SWIMMING);
         }
         state.stamina = Math.min(V1Movement.STAMINA_MAX, state.stamina + V1Movement.STAMINA_REGEN_PER_TICK);
         if (!isV1(player) && state.invulnerableTicks == 0) {

@@ -30,6 +30,7 @@ public final class TransformationVisuals {
      * @param dashAnimations   noms possibles de l'animation de dash
      * @param wallJumpAnimations  noms possibles de l'animation de wall jump (jouée une fois)
      * @param wallSlideAnimations noms possibles de l'animation de glissade contre un mur (en boucle)
+     * @param slideAnimations     noms possibles de l'animation de glissade au sol (en boucle)
      */
     public record Visual(float scale,
                          String headBone,
@@ -46,7 +47,8 @@ public final class TransformationVisuals {
                          float runSpeed,
                          List<String> dashAnimations,
                          List<String> wallJumpAnimations,
-                         List<String> wallSlideAnimations) {
+                         List<String> wallSlideAnimations,
+                         List<String> slideAnimations) {
 
         public BbAnimation idle(BbModel model) {
             return find(model, idleAnimations);
@@ -66,6 +68,10 @@ public final class TransformationVisuals {
 
         public BbAnimation wallJump(BbModel model) {
             return find(model, wallJumpAnimations);
+        }
+
+        public BbAnimation slide(BbModel model) {
+            return find(model, slideAnimations);
         }
 
         public BbAnimation wallSlide(BbModel model) {
@@ -102,7 +108,8 @@ public final class TransformationVisuals {
                 4.5F,
                 List.of("dash"),
                 List.of("walljump", "wall_jump"),
-                List.of("wallslide", "wall_slide")));
+                List.of("wallslide", "wall_slide"),
+                List.of("slide", "glissade")));
     }
 
     private TransformationVisuals() {

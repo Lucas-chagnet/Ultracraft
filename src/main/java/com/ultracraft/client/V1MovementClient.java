@@ -1,17 +1,21 @@
 package com.ultracraft.client;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import com.ultracraft.Ultracraft;
 import com.ultracraft.movement.V1Movement;
 import com.ultracraft.network.DashPayload;
+import com.ultracraft.network.SlidePayload;
 import com.ultracraft.network.WallJumpPayload;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -40,6 +44,13 @@ public final class V1MovementClient {
     /** Wall jumps faits depuis le dernier contact avec le sol. */
     private static int wallJumps;
     private static boolean wasJumping;
+    private static boolean sliding;
+    private static double slideX;
+    private static double slideZ;
+    /** Autres joueurs en train de glisser (ids d'entité). */
+    private static final Set<Integer> REMOTE_SLIDING = new HashSet<>();
+    /** Dernière direction de glissade connue de chaque joueur (yaw en degrés). */
+    private static final Map<Integer, Float> SLIDE_YAW = new HashMap<>();
 
     private V1MovementClient() {
     }
@@ -55,6 +66,7 @@ public final class V1MovementClient {
             return;
         }
         if (!isV1(player) || player.isSpectator()) {
+            stopSlide(player);
             dashTicks = 0;
             stamina = V1Movement.STAMINA_MAX;
             while (ModKeyMappings.DASH.consumeClick()) {
@@ -83,7 +95,107 @@ public final class V1MovementClient {
             stamina = Math.min(V1Movement.STAMINA_MAX, stamina + V1Movement.STAMINA_REGEN_PER_TICK);
         }
 
+        slideMovement(player);
         wallMovement(player);
+    }
+
+    /**
+     * Après le tick (où Minecraft choisit la pose debout / accroupi / rampant) : pendant la glissade
+     * on force la pose rampante, dont la hitbox fait moins d'un bloc de haut. Le serveur fait pareil.
+     */
+    @SubscribeEvent
+    static void onPlayerTickPost(PlayerTickEvent.Post event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (sliding && event.getEntity() == mc.player) {
+            mc.player.setPose(Pose.SWIMMING);
+        }
+    }
+
+    /** Glissade : touche maintenue au sol, vitesse constante dans une direction fixée au départ. */
+    private static void slideMovement(LocalPlayer player) {
+        boolean canSlide = ModKeyMappings.SLIDE.isDown() && dashTicks == 0
+                && !player.getAbilities().flying && !player.isInWater() && !player.isInLava()
+                && !player.isPassenger() && !player.isFallFlying();
+        if (!sliding) {
+            if (canSlide && player.onGround()) {
+                startSlide(player);
+            }
+            return;
+        }
+        if (!canSlide || player.horizontalCollision) {
+            stopSlide(player); // touche relâchée, dash, ou mur devant
+            return;
+        }
+        Vec3 v = player.getDeltaMovement();
+        if (player.input.jumping && player.onGround()) {
+            // Slide-jump : gros élan horizontal, le saut vanilla s'occupe de la hauteur
+            player.setDeltaMovement(slideX * V1Movement.SLIDE_JUMP_SPEED, v.y, slideZ * V1Movement.SLIDE_JUMP_SPEED);
+            stopSlide(player);
+        } else if (player.onGround()) {
+            player.setDeltaMovement(slideX * V1Movement.SLIDE_SPEED, v.y, slideZ * V1Movement.SLIDE_SPEED);
+        } else {
+            stopSlide(player); // on quitte le sol (bord d'un bloc) : on garde l'élan sans glisser
+        }
+    }
+
+    private static void startSlide(LocalPlayer player) {
+        // Direction : celle des touches de déplacement, ou devant soi si on n'en appuie aucune
+        float forward = player.input.forwardImpulse;
+        float strafe = player.input.leftImpulse;
+        if (Math.abs(forward) < 0.01F && Math.abs(strafe) < 0.01F) {
+            forward = 1F;
+        }
+        float yaw = player.getYRot() * Mth.DEG_TO_RAD;
+        double x = strafe * Mth.cos(yaw) - forward * Mth.sin(yaw);
+        double z = forward * Mth.cos(yaw) + strafe * Mth.sin(yaw);
+        double length = Math.sqrt(x * x + z * z);
+        slideX = x / length;
+        slideZ = z / length;
+        sliding = true;
+        PacketDistributor.sendToServer(new SlidePayload(true));
+    }
+
+    private static void stopSlide(LocalPlayer player) {
+        if (sliding) {
+            sliding = false;
+            PacketDistributor.sendToServer(new SlidePayload(false));
+        }
+    }
+
+    /** Un autre joueur commence ou arrête de glisser. */
+    public static void onRemoteSlide(int entityId, boolean value) {
+        if (value) {
+            REMOTE_SLIDING.add(entityId);
+        } else {
+            REMOTE_SLIDING.remove(entityId);
+        }
+    }
+
+    /**
+     * Direction de la glissade de ce joueur (yaw en degrés), pour tourner le corps dans ce sens.
+     * La dernière direction reste connue après l'arrêt, le temps du fondu. Null si jamais connue.
+     */
+    public static Float slideYaw(Player player) {
+        Minecraft mc = Minecraft.getInstance();
+        if (player == mc.player) {
+            if (sliding) {
+                SLIDE_YAW.put(player.getId(), (float) Math.toDegrees(Math.atan2(-slideX, slideZ)));
+            }
+        } else if (REMOTE_SLIDING.contains(player.getId())) {
+            // Autres joueurs : direction de leur déplacement
+            double dx = player.getX() - player.xo;
+            double dz = player.getZ() - player.zo;
+            if (dx * dx + dz * dz > 0.01) {
+                SLIDE_YAW.put(player.getId(), (float) Math.toDegrees(Math.atan2(-dx, dz)));
+            }
+        }
+        return SLIDE_YAW.get(player.getId());
+    }
+
+    /** Ce joueur glisse au sol (pour l'animation). */
+    public static boolean isSliding(Player player) {
+        Minecraft mc = Minecraft.getInstance();
+        return player == mc.player ? sliding : REMOTE_SLIDING.contains(player.getId());
     }
 
     /** Wall jump (saut en l'air contre un mur) et glissade le long du mur. */
@@ -203,6 +315,9 @@ public final class V1MovementClient {
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         DASH_START.clear();
         WALL_JUMP_START.clear();
+        REMOTE_SLIDING.clear();
+        SLIDE_YAW.clear();
+        sliding = false;
         wallJumps = 0;
         dashTicks = 0;
         stamina = V1Movement.STAMINA_MAX;

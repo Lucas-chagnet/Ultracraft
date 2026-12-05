@@ -108,6 +108,8 @@ public final class TransformedPlayerRenderer {
     }
     /** Couches d'animation jouées par-dessus idle/course pour chaque joueur (dash, wall jump, glissade murale). */
     private static final Map<Integer, Overlays> OVERLAYS = new HashMap<>();
+    /** Pendant la glissade, angle max (degrés) de la tête par rapport au corps. */
+    private static final float SLIDE_HEAD_LIMIT = 75F;
 
     private static final class Overlays {
         /** Dash : fondus courts (le dash ne dure que 0.25s), dernière image gardée si on enchaîne. */
@@ -115,6 +117,8 @@ public final class TransformedPlayerRenderer {
         /** Wall jump : rejoué depuis le début à chaque saut. */
         final OneShotState wallJump = new OneShotState(0.05F, 0.05F, 0.2F, false);
         final LoopState wallSlide = new LoopState(0.1F, 0.15F);
+        /** Glissade au sol : fondu rapide, la glissade démarre instantanément. */
+        final LoopState slide = new LoopState(0.08F, 0.12F);
     }
 
     /** Animation jouée une fois à chaque déclenchement (dash, wall jump), avec fondus. */
@@ -228,18 +232,28 @@ public final class TransformedPlayerRenderer {
         BbAnimation idle = visual.idle(model);
         BbAnimation run = visual.run(model);
         // Couches par-dessus idle/course, mélangées avec fondus, de la plus basse à la plus haute :
-        // glissade murale, wall jump, dash. La tête n'y est jamais animée : elle suit le regard.
+        // glissade murale, glissade au sol, wall jump, dash. La tête n'y est jamais animée : elle suit le regard.
         Overlays overlays = OVERLAYS.computeIfAbsent(player.getId(), k -> new Overlays());
         List<Map<BbModel.Bone, float[]>> overlayPoses = new ArrayList<>();
-        float[] overlayWeights = new float[3];
+        float[] overlayWeights = new float[4];
         float overlayTotal = 0F;
 
         BbAnimation wallSlide = visual.wallSlide(model);
-        Map<BbModel.Bone, float[]> slidePose = new HashMap<>();
+        Map<BbModel.Bone, float[]> wallSlidePose = new HashMap<>();
         if (wallSlide != null) {
             overlayWeights[0] = overlays.wallSlide.update(V1MovementClient.isWallSliding(player), ageTicks);
             if (overlayWeights[0] > 0F) {
-                wallSlide.pose(model, overlays.wallSlide.animTime, visual.headBone(), slidePose);
+                wallSlide.pose(model, overlays.wallSlide.animTime, visual.headBone(), wallSlidePose);
+            }
+        }
+        overlayPoses.add(wallSlidePose);
+
+        BbAnimation slide = visual.slide(model);
+        Map<BbModel.Bone, float[]> slidePose = new HashMap<>();
+        if (slide != null) {
+            overlayWeights[1] = overlays.slide.update(V1MovementClient.isSliding(player), ageTicks);
+            if (overlayWeights[1] > 0F) {
+                slide.pose(model, overlays.slide.animTime, visual.headBone(), slidePose);
             }
         }
         overlayPoses.add(slidePose);
@@ -247,8 +261,8 @@ public final class TransformedPlayerRenderer {
         BbAnimation wallJump = visual.wallJump(model);
         Map<BbModel.Bone, float[]> wallJumpPose = new HashMap<>();
         if (wallJump != null) {
-            overlayWeights[1] = overlays.wallJump.update(V1MovementClient.wallJumpStartTick(player), ageTicks, wallJump.length());
-            if (overlayWeights[1] > 0F) {
+            overlayWeights[2] = overlays.wallJump.update(V1MovementClient.wallJumpStartTick(player), ageTicks, wallJump.length());
+            if (overlayWeights[2] > 0F) {
                 wallJump.pose(model, overlays.wallJump.animTime, visual.headBone(), wallJumpPose);
             }
         }
@@ -257,12 +271,21 @@ public final class TransformedPlayerRenderer {
         BbAnimation dash = visual.dash(model);
         Map<BbModel.Bone, float[]> dashPose = new HashMap<>();
         if (dash != null) {
-            overlayWeights[2] = overlays.dash.update(V1MovementClient.dashStartTick(player), ageTicks, dash.length());
-            if (overlayWeights[2] > 0F) {
+            overlayWeights[3] = overlays.dash.update(V1MovementClient.dashStartTick(player), ageTicks, dash.length());
+            if (overlayWeights[3] > 0F) {
                 dash.pose(model, overlays.dash.animTime, visual.headBone(), dashPose);
             }
         }
         overlayPoses.add(dashPose);
+
+        // Pendant la glissade, le corps reste tourné dans le sens de la glissade : bouger la caméra
+        // ne tourne que la tête (dans une limite), comme si V1 regardait autour de lui.
+        Float slideYaw = V1MovementClient.slideYaw(player);
+        if (slideYaw != null && overlays.slide.weight > 0F) {
+            float w = overlays.slide.weight;
+            bodyYaw += Mth.wrapDegrees(slideYaw - bodyYaw) * w * w * (3F - 2F * w);
+            netHeadYaw = Mth.clamp(Mth.wrapDegrees(headYaw - bodyYaw), -SLIDE_HEAD_LIMIT, SLIDE_HEAD_LIMIT);
+        }
 
         for (float w : overlayWeights) {
             overlayTotal += w;

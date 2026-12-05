@@ -51,5 +51,13 @@ public final class ModNetwork {
                 });
         registrar.playToClient(WallJumpStartPayload.TYPE, WallJumpStartPayload.STREAM_CODEC,
                 (payload, context) -> V1MovementClient.onRemoteWallJump(payload.entityId()));
+        registrar.playToServer(SlidePayload.TYPE, SlidePayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1MovementServer.onSlide(player, payload.sliding());
+                    }
+                });
+        registrar.playToClient(SlideStatePayload.TYPE, SlideStatePayload.STREAM_CODEC,
+                (payload, context) -> V1MovementClient.onRemoteSlide(payload.entityId(), payload.sliding()));
     }
 }
