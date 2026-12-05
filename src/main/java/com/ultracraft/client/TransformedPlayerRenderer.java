@@ -1,15 +1,15 @@
-package com.monmod.client;
+package com.ultracraft.client;
 
 import java.util.HashMap;
 import java.util.Map;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
-import com.monmod.MonMod;
-import com.monmod.client.model.BbAnimation;
-import com.monmod.client.model.BbModel;
-import com.monmod.client.model.TransformationModels;
-import com.monmod.client.model.TransformationVisuals;
+import com.ultracraft.Ultracraft;
+import com.ultracraft.client.model.BbAnimation;
+import com.ultracraft.client.model.BbModel;
+import com.ultracraft.client.model.TransformationModels;
+import com.ultracraft.client.model.TransformationVisuals;
 
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.RenderType;
@@ -25,7 +25,7 @@ import net.neoforged.neoforge.client.event.RenderArmEvent;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 
 /** Remplace l'apparence du joueur par le modèle de sa transformation. */
-@EventBusSubscriber(modid = MonMod.MODID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = Ultracraft.MODID, value = Dist.CLIENT)
 public final class TransformedPlayerRenderer {
     /** Début du dernier coup de chaque joueur (en ticks de vie), pour jouer l'animation de coup en entier. */
     private static final Map<Integer, Integer> ATTACK_START = new HashMap<>();

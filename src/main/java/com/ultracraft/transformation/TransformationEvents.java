@@ -1,6 +1,6 @@
-package com.monmod.transformation;
+package com.ultracraft.transformation;
 
-import com.monmod.MonMod;
+import com.ultracraft.Ultracraft;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,7 +13,7 @@ import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Événements serveur liés aux transformations. */
-@EventBusSubscriber(modid = MonMod.MODID)
+@EventBusSubscriber(modid = Ultracraft.MODID)
 public final class TransformationEvents {
     private TransformationEvents() {
     }
@@ -63,7 +63,7 @@ public final class TransformationEvents {
             removed = true;
         }
         if (removed) {
-            player.displayClientMessage(Component.translatable("message.monmod.no_armor"), true);
+            player.displayClientMessage(Component.translatable("message.ultracraft.no_armor"), true);
         }
     }
 }

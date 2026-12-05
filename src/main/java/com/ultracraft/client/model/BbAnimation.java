@@ -1,4 +1,4 @@
-package com.monmod.client.model;
+package com.ultracraft.client.model;
 
 import java.util.List;
 import java.util.Map;

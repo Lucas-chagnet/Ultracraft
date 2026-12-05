@@ -1,4 +1,4 @@
-package com.monmod.client;
+package com.ultracraft.client;
 
 import java.util.HashMap;
 import java.util.Map;

@@ -1,6 +1,6 @@
-package com.monmod.network;
+package com.ultracraft.network;
 
-import com.monmod.MonMod;
+import com.ultracraft.Ultracraft;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -11,7 +11,7 @@ import net.minecraft.resources.ResourceLocation;
 /** Client -> serveur : le joueur a choisi une transformation dans la roue ("" = se détransformer). */
 public record SelectTransformationPayload(String transformationId) implements CustomPacketPayload {
     public static final Type<SelectTransformationPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(MonMod.MODID, "select_transformation"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Ultracraft.MODID, "select_transformation"));
 
     public static final StreamCodec<ByteBuf, SelectTransformationPayload> STREAM_CODEC = StreamCodec.composite(
             ByteBufCodecs.stringUtf8(64), SelectTransformationPayload::transformationId,

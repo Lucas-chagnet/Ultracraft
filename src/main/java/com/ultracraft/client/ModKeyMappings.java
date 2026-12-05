@@ -1,4 +1,4 @@
-package com.monmod.client;
+package com.ultracraft.client;
 
 import org.lwjgl.glfw.GLFW;
 
@@ -9,11 +9,11 @@ import net.neoforged.neoforge.client.settings.KeyConflictContext;
 
 /** Touches du mod (modifiables dans Options > Commandes). */
 public final class ModKeyMappings {
-    public static final String CATEGORY = "key.categories.monmod";
+    public static final String CATEGORY = "key.categories.ultracraft";
 
     /** Maintenir R : ouvre la roue des transformations. */
     public static final KeyMapping TRANSFORMATION_WHEEL = new KeyMapping(
-            "key.monmod.transformation_wheel",
+            "key.ultracraft.transformation_wheel",
             KeyConflictContext.IN_GAME,
             InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_R,

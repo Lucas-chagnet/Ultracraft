@@ -1,8 +1,8 @@
-package com.monmod.network;
+package com.ultracraft.network;
 
-import com.monmod.MonMod;
-import com.monmod.client.ClientTransformationData;
-import com.monmod.transformation.TransformationManager;
+import com.ultracraft.Ultracraft;
+import com.ultracraft.client.ClientTransformationData;
+import com.ultracraft.transformation.TransformationManager;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -11,7 +11,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** Enregistrement des paquets réseau du mod. */
-@EventBusSubscriber(modid = MonMod.MODID)
+@EventBusSubscriber(modid = Ultracraft.MODID)
 public final class ModNetwork {
     private ModNetwork() {
     }

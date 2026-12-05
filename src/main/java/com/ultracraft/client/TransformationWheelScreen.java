@@ -1,4 +1,4 @@
-package com.monmod.client;
+package com.ultracraft.client;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -11,9 +11,9 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import com.monmod.network.SelectTransformationPayload;
-import com.monmod.transformation.Transformation;
-import com.monmod.transformation.Transformations;
+import com.ultracraft.network.SelectTransformationPayload;
+import com.ultracraft.transformation.Transformation;
+import com.ultracraft.transformation.Transformations;
 
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -36,7 +36,7 @@ public class TransformationWheelScreen extends Screen {
     private int hovered = -1;
 
     public TransformationWheelScreen() {
-        super(Component.translatable("screen.monmod.transformation_wheel"));
+        super(Component.translatable("screen.ultracraft.transformation_wheel"));
     }
 
     @Override
@@ -95,8 +95,8 @@ public class TransformationWheelScreen extends Screen {
         }
 
         Component center = active.isEmpty()
-                ? Component.translatable("screen.monmod.wheel.cancel")
-                : Component.translatable("screen.monmod.wheel.detransform");
+                ? Component.translatable("screen.ultracraft.wheel.cancel")
+                : Component.translatable("screen.ultracraft.wheel.detransform");
         graphics.drawCenteredString(font, center, (int) cx, (int) cy - 4, 0xFFFFFFFF);
         graphics.drawCenteredString(font, title, (int) cx, (int) (cy - OUTER_RADIUS - 22), 0xFFFFFFFF);
     }

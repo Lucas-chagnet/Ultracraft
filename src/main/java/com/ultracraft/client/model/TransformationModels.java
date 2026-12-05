@@ -1,4 +1,4 @@
-package com.monmod.client.model;
+package com.ultracraft.client.model;
 
 import java.io.Reader;
 import java.util.HashMap;
@@ -7,9 +7,9 @@ import java.util.Optional;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.monmod.MonMod;
-import com.monmod.transformation.Transformation;
-import com.monmod.transformation.Transformations;
+import com.ultracraft.Ultracraft;
+import com.ultracraft.transformation.Transformation;
+import com.ultracraft.transformation.Transformations;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
@@ -29,16 +29,16 @@ public final class TransformationModels extends SimplePreparableReloadListener<M
     protected Map<String, JsonObject> prepare(ResourceManager resourceManager, ProfilerFiller profiler) {
         Map<String, JsonObject> files = new HashMap<>();
         for (Transformation t : Transformations.all()) {
-            ResourceLocation path = ResourceLocation.fromNamespaceAndPath(MonMod.MODID, "transformations/" + t.id() + ".bbmodel");
+            ResourceLocation path = ResourceLocation.fromNamespaceAndPath(Ultracraft.MODID, "transformations/" + t.id() + ".bbmodel");
             Optional<Resource> resource = resourceManager.getResource(path);
             if (resource.isEmpty()) {
-                MonMod.LOGGER.warn("Pas de modèle pour la transformation {} ({})", t.id(), path);
+                Ultracraft.LOGGER.warn("Pas de modèle pour la transformation {} ({})", t.id(), path);
                 continue;
             }
             try (Reader reader = resource.get().openAsReader()) {
                 files.put(t.id(), JsonParser.parseReader(reader).getAsJsonObject());
             } catch (Exception e) {
-                MonMod.LOGGER.error("Impossible de lire {}", path, e);
+                Ultracraft.LOGGER.error("Impossible de lire {}", path, e);
             }
         }
         return files;
@@ -49,13 +49,13 @@ public final class TransformationModels extends SimplePreparableReloadListener<M
         MODELS.clear();
         files.forEach((id, json) -> {
             try {
-                ResourceLocation tex = ResourceLocation.fromNamespaceAndPath(MonMod.MODID, "transformation_texture/" + id);
-                ResourceLocation fallback = ResourceLocation.fromNamespaceAndPath(MonMod.MODID, "textures/transformation/" + id + ".png");
+                ResourceLocation tex = ResourceLocation.fromNamespaceAndPath(Ultracraft.MODID, "transformation_texture/" + id);
+                ResourceLocation fallback = ResourceLocation.fromNamespaceAndPath(Ultracraft.MODID, "textures/transformation/" + id + ".png");
                 MODELS.put(id, BbModelLoader.load(json, tex, fallback));
             } catch (Exception e) {
-                MonMod.LOGGER.error("Modèle invalide pour la transformation {}", id, e);
+                Ultracraft.LOGGER.error("Modèle invalide pour la transformation {}", id, e);
             }
         });
-        MonMod.LOGGER.info("{} modèle(s) de transformation chargé(s)", MODELS.size());
+        Ultracraft.LOGGER.info("{} modèle(s) de transformation chargé(s)", MODELS.size());
     }
 }

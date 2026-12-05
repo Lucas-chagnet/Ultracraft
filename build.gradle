@@ -23,7 +23,7 @@ sourceSets.main.resources {
 
     // Exclude common development only resources from finalized outputs
     // Les .bbmodel ne sont PAS exclus : le mod lit les modèles de transformation
-    // directement depuis assets/monmod/transformations/*.bbmodel
+    // directement depuis assets/ultracraft/transformations/*.bbmodel
     exclude("src/generated/**/.cache") // datagen cache files
 }
 

@@ -1,4 +1,4 @@
-package com.monmod.client.model;
+package com.ultracraft.client.model;
 
 import java.util.HashMap;
 import java.util.List;

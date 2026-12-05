@@ -1,4 +1,4 @@
-package com.monmod.client.model;
+package com.ultracraft.client.model;
 
 import java.util.HashMap;
 import java.util.List;
@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * Réglages visuels de chaque transformation (côté client).
- * Le modèle est lu depuis assets/monmod/transformations/&lt;id&gt;.bbmodel.
+ * Le modèle est lu depuis assets/ultracraft/transformations/&lt;id&gt;.bbmodel.
  */
 public final class TransformationVisuals {
 

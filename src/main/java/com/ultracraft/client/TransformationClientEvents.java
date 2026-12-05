@@ -1,9 +1,9 @@
-package com.monmod.client;
+package com.ultracraft.client;
 
-import com.monmod.MonMod;
-import com.monmod.client.model.TransformationModels;
-import com.monmod.transformation.Transformation;
-import com.monmod.transformation.Transformations;
+import com.ultracraft.Ultracraft;
+import com.ultracraft.client.model.TransformationModels;
+import com.ultracraft.transformation.Transformation;
+import com.ultracraft.transformation.Transformations;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -18,7 +18,7 @@ import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 
 /** Événements côté client : touche, ouverture de la roue, affichage HUD. */
-@EventBusSubscriber(modid = MonMod.MODID, value = Dist.CLIENT)
+@EventBusSubscriber(modid = Ultracraft.MODID, value = Dist.CLIENT)
 public final class TransformationClientEvents {
     private TransformationClientEvents() {
     }
@@ -52,7 +52,7 @@ public final class TransformationClientEvents {
     /** Petit indicateur en haut à gauche quand on est transformé. */
     @SubscribeEvent
     static void registerHud(RegisterGuiLayersEvent event) {
-        event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(MonMod.MODID, "transformation_hud"),
+        event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(Ultracraft.MODID, "transformation_hud"),
                 (graphics, deltaTracker) -> {
                     Minecraft mc = Minecraft.getInstance();
                     Transformation active = mc.player == null ? null : Transformations.get(ClientTransformationData.get(mc.player.getId()));
@@ -60,7 +60,7 @@ public final class TransformationClientEvents {
                         return;
                     }
                     graphics.drawString(mc.font,
-                            Component.translatable("hud.monmod.transformation", active.displayName()),
+                            Component.translatable("hud.ultracraft.transformation", active.displayName()),
                             6, 6, active.color() | 0xFF000000);
                 });
     }

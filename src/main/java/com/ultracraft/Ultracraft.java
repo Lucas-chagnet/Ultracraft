@@ -1,4 +1,4 @@
-package com.monmod;
+package com.ultracraft;
 
 import org.slf4j.Logger;
 
@@ -32,31 +32,31 @@ import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 // The value here should match an entry in the META-INF/neoforge.mods.toml file
-@Mod(MonMod.MODID)
-public class MonMod {
+@Mod(Ultracraft.MODID)
+public class Ultracraft {
     // Define mod id in a common place for everything to reference
-    public static final String MODID = "monmod";
+    public static final String MODID = "ultracraft";
     // Directly reference a slf4j logger
     public static final Logger LOGGER = LogUtils.getLogger();
-    // Create a Deferred Register to hold Blocks which will all be registered under the "monmod" namespace
+    // Create a Deferred Register to hold Blocks which will all be registered under the "ultracraft" namespace
     public static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(MODID);
-    // Create a Deferred Register to hold Items which will all be registered under the "monmod" namespace
+    // Create a Deferred Register to hold Items which will all be registered under the "ultracraft" namespace
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
-    // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "monmod" namespace
+    // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "ultracraft" namespace
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
 
-    // Creates a new Block with the id "monmod:example_block", combining the namespace and path
+    // Creates a new Block with the id "ultracraft:example_block", combining the namespace and path
     public static final DeferredBlock<Block> EXAMPLE_BLOCK = BLOCKS.registerSimpleBlock("example_block", BlockBehaviour.Properties.of().mapColor(MapColor.STONE));
-    // Creates a new BlockItem with the id "monmod:example_block", combining the namespace and path
+    // Creates a new BlockItem with the id "ultracraft:example_block", combining the namespace and path
     public static final DeferredItem<BlockItem> EXAMPLE_BLOCK_ITEM = ITEMS.registerSimpleBlockItem("example_block", EXAMPLE_BLOCK);
 
-    // Creates a new food item with the id "monmod:example_id", nutrition 1 and saturation 2
+    // Creates a new food item with the id "ultracraft:example_id", nutrition 1 and saturation 2
     public static final DeferredItem<Item> EXAMPLE_ITEM = ITEMS.registerSimpleItem("example_item", new Item.Properties().food(new FoodProperties.Builder()
             .alwaysEdible().nutrition(1).saturationModifier(2f).build()));
 
-    // Creates a creative tab with the id "monmod:example_tab" for the example item, that is placed after the combat tab
+    // Creates a creative tab with the id "ultracraft:example_tab" for the example item, that is placed after the combat tab
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder()
-            .title(Component.translatable("itemGroup.monmod")) //The language key for the title of your CreativeModeTab
+            .title(Component.translatable("itemGroup.ultracraft")) //The language key for the title of your CreativeModeTab
             .withTabsBefore(CreativeModeTabs.COMBAT)
             .icon(() -> EXAMPLE_ITEM.get().getDefaultInstance())
             .displayItems((parameters, output) -> {
@@ -65,7 +65,7 @@ public class MonMod {
 
     // The constructor for the mod class is the first code that is run when your mod is loaded.
     // FML will recognize some parameter types like IEventBus or ModContainer and pass them in automatically.
-    public MonMod(IEventBus modEventBus, ModContainer modContainer) {
+    public Ultracraft(IEventBus modEventBus, ModContainer modContainer) {
         // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
 
@@ -76,10 +76,10 @@ public class MonMod {
         // Register the Deferred Register to the mod event bus so tabs get registered
         CREATIVE_MODE_TABS.register(modEventBus);
         // Données de transformation stockées sur le joueur
-        com.monmod.transformation.ModAttachments.ATTACHMENT_TYPES.register(modEventBus);
+        com.ultracraft.transformation.ModAttachments.ATTACHMENT_TYPES.register(modEventBus);
 
         // Register ourselves for server and other game events we are interested in.
-        // Note that this is necessary if and only if we want *this* class (MonMod) to respond directly to events.
+        // Note that this is necessary if and only if we want *this* class (Ultracraft) to respond directly to events.
         // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this);
 

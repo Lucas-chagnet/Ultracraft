@@ -1,4 +1,4 @@
-package com.monmod.transformation;
+package com.ultracraft.transformation;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -12,7 +12,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 /**
  * Liste de toutes les transformations du mod.
  * Pour en ajouter une : copier le bloc de V1, changer l'id, la couleur et les bonus,
- * puis ajouter son nom dans les fichiers de langue (transformation.monmod.<id>).
+ * puis ajouter son nom dans les fichiers de langue (transformation.ultracraft.<id>).
  * L'ordre d'ajout = l'ordre dans la roue.
  */
 public final class Transformations {

@@ -1,6 +1,6 @@
-package com.monmod.transformation;
+package com.ultracraft.transformation;
 
-import com.monmod.network.SyncTransformationPayload;
+import com.ultracraft.network.SyncTransformationPayload;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -31,7 +31,7 @@ public final class TransformationManager {
         if (wanted == null || wanted == current) {
             if (current != null) {
                 deactivate(player, current);
-                player.displayClientMessage(Component.translatable("message.monmod.detransformed"), true);
+                player.displayClientMessage(Component.translatable("message.ultracraft.detransformed"), true);
             }
             return;
         }
@@ -45,7 +45,7 @@ public final class TransformationManager {
 
         ServerLevel level = player.serverLevel();
         level.playSound(null, player.blockPosition(), SoundEvents.EVOKER_CAST_SPELL, SoundSource.PLAYERS, 1.0F, 0.8F);
-        player.displayClientMessage(Component.translatable("message.monmod.transformed", wanted.displayName()), true);
+        player.displayClientMessage(Component.translatable("message.ultracraft.transformed", wanted.displayName()), true);
     }
 
     private static void deactivate(ServerPlayer player, Transformation current) {
