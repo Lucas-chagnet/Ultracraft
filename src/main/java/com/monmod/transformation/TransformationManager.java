@@ -2,7 +2,6 @@ package com.monmod.transformation;
 
 import com.monmod.network.SyncTransformationPayload;
 
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -46,8 +45,6 @@ public final class TransformationManager {
 
         ServerLevel level = player.serverLevel();
         level.playSound(null, player.blockPosition(), SoundEvents.EVOKER_CAST_SPELL, SoundSource.PLAYERS, 1.0F, 0.8F);
-        level.sendParticles(wanted.auraParticle(), player.getX(), player.getY() + 1.0, player.getZ(),
-                60, 0.6, 1.0, 0.6, 0.15);
         player.displayClientMessage(Component.translatable("message.monmod.transformed", wanted.displayName()), true);
     }
 
@@ -58,8 +55,6 @@ public final class TransformationManager {
 
         ServerLevel level = player.serverLevel();
         level.playSound(null, player.blockPosition(), SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 0.8F, 1.0F);
-        level.sendParticles(ParticleTypes.SMOKE, player.getX(), player.getY() + 1.0, player.getZ(),
-                30, 0.4, 0.8, 0.4, 0.02);
     }
 
     /** Remet les bonus (ils ne sont pas sauvegardés, on les réapplique à la connexion). */
@@ -93,8 +88,12 @@ public final class TransformationManager {
         }
     }
 
+    /** Envoie l'état du joueur à lui-même et à tous les joueurs qui le voient. */
     public static void sync(ServerPlayer player) {
-        PacketDistributor.sendToPlayer(player,
-                new SyncTransformationPayload(player.getData(ModAttachments.ACTIVE_TRANSFORMATION)));
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(player, syncPayload(player));
+    }
+
+    public static SyncTransformationPayload syncPayload(ServerPlayer player) {
+        return new SyncTransformationPayload(player.getId(), player.getData(ModAttachments.ACTIVE_TRANSFORMATION));
     }
 }

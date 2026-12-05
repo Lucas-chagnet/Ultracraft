@@ -28,6 +28,6 @@ public final class ModNetwork {
                 });
 
         registrar.playToClient(SyncTransformationPayload.TYPE, SyncTransformationPayload.STREAM_CODEC,
-                (payload, context) -> ClientTransformationData.setActive(payload.transformationId()));
+                (payload, context) -> ClientTransformationData.set(payload.entityId(), payload.transformationId()));
     }
 }

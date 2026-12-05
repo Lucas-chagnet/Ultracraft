@@ -8,12 +8,13 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
-/** Serveur -> client : transformation actuellement active ("" = aucune). */
-public record SyncTransformationPayload(String transformationId) implements CustomPacketPayload {
+/** Serveur -> client : transformation active d'un joueur ("" = aucune). */
+public record SyncTransformationPayload(int entityId, String transformationId) implements CustomPacketPayload {
     public static final Type<SyncTransformationPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(MonMod.MODID, "sync_transformation"));
 
     public static final StreamCodec<ByteBuf, SyncTransformationPayload> STREAM_CODEC = StreamCodec.composite(
+            ByteBufCodecs.VAR_INT, SyncTransformationPayload::entityId,
             ByteBufCodecs.stringUtf8(64), SyncTransformationPayload::transformationId,
             SyncTransformationPayload::new);
 

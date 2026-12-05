@@ -57,7 +57,7 @@ public class TransformationWheelScreen extends Screen {
         float cx = width / 2F;
         float cy = height / 2F;
         hovered = computeHovered(mouseX - cx, mouseY - cy);
-        String active = ClientTransformationData.getActive();
+        String active = localActive();
 
         graphics.flush();
         int n = entries.size();
@@ -101,6 +101,10 @@ public class TransformationWheelScreen extends Screen {
         graphics.drawCenteredString(font, title, (int) cx, (int) (cy - OUTER_RADIUS - 22), 0xFFFFFFFF);
     }
 
+    private String localActive() {
+        return minecraft == null || minecraft.player == null ? "" : ClientTransformationData.get(minecraft.player.getId());
+    }
+
     /** Les parts commencent en haut (-90°) et tournent dans le sens horaire. */
     private static float startAngle(int index, float slice) {
         return (float) (-Math.PI / 2) - slice / 2 + index * slice;
@@ -120,7 +124,7 @@ public class TransformationWheelScreen extends Screen {
         String id = "";
         if (hovered >= 0) {
             id = entries.get(hovered).id();
-        } else if (ClientTransformationData.getActive().isEmpty()) {
+        } else if (localActive().isEmpty()) {
             onClose(); // centre sans transformation active = annuler
             return;
         }

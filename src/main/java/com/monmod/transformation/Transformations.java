@@ -6,7 +6,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 
@@ -25,8 +24,7 @@ public final class Transformations {
             List.of(
                     new Transformation.Bonus(Attributes.ATTACK_DAMAGE, 4.0, Operation.ADD_VALUE),
                     new Transformation.Bonus(Attributes.MOVEMENT_SPEED, 0.20, Operation.ADD_MULTIPLIED_BASE),
-                    new Transformation.Bonus(Attributes.ARMOR, 4.0, Operation.ADD_VALUE)),
-            ParticleTypes.FLAME));
+                    new Transformation.Bonus(Attributes.ARMOR, 4.0, Operation.ADD_VALUE))));
 
     private Transformations() {
     }

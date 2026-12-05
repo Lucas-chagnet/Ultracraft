@@ -8,5 +8,6 @@
   "transformation.monmod.v1": "V1",
   "message.monmod.transformed": "Transformation : %s",
   "message.monmod.detransformed": "Transformation terminée",
+  "message.monmod.no_armor": "Impossible de porter une armure en étant transformé",
   "hud.monmod.transformation": "Transformation : %s"
 }
