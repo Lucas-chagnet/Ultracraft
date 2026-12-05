@@ -6,6 +6,7 @@ import java.util.Map;
 import com.ultracraft.Ultracraft;
 import com.ultracraft.movement.V1Movement;
 import com.ultracraft.network.DashPayload;
+import com.ultracraft.network.WallJumpPayload;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -34,6 +35,11 @@ public final class V1MovementClient {
 
     /** Début du dernier dash de chaque joueur (tickCount), pour l'animation. */
     private static final Map<Integer, Integer> DASH_START = new HashMap<>();
+    /** Début du dernier wall jump de chaque joueur (tickCount), pour l'animation. */
+    private static final Map<Integer, Integer> WALL_JUMP_START = new HashMap<>();
+    /** Wall jumps faits depuis le dernier contact avec le sol. */
+    private static int wallJumps;
+    private static boolean wasJumping;
 
     private V1MovementClient() {
     }
@@ -76,6 +82,78 @@ public final class V1MovementClient {
         } else {
             stamina = Math.min(V1Movement.STAMINA_MAX, stamina + V1Movement.STAMINA_REGEN_PER_TICK);
         }
+
+        wallMovement(player);
+    }
+
+    /** Wall jump (saut en l'air contre un mur) et glissade le long du mur. */
+    private static void wallMovement(LocalPlayer player) {
+        boolean jumping = player.input.jumping;
+        boolean jumpPressed = jumping && !wasJumping;
+        wasJumping = jumping;
+
+        if (player.onGround()) {
+            wallJumps = 0;
+            return;
+        }
+        if (player.getAbilities().flying || player.isInWater() || player.isInLava() || player.onClimbable()
+                || player.isPassenger() || player.isFallFlying()) {
+            return;
+        }
+        Vec3 normal = V1Movement.wallNormal(player);
+        if (normal == null) {
+            return;
+        }
+        Vec3 v = player.getDeltaMovement();
+        if (jumpPressed && wallJumps < V1Movement.WALL_JUMPS_MAX) {
+            wallJumps++;
+            dashTicks = 0; // un wall jump interrompt le dash
+            // On s'éloigne du mur en gardant la vitesse parallèle au mur
+            double along = v.x * -normal.z + v.z * normal.x;
+            double x = normal.x * V1Movement.WALL_JUMP_PUSH + -normal.z * along;
+            double z = normal.z * V1Movement.WALL_JUMP_PUSH + normal.x * along;
+            player.setDeltaMovement(x, V1Movement.WALL_JUMP_UP, z);
+            player.fallDistance = 0;
+            WALL_JUMP_START.put(player.getId(), player.tickCount);
+            PacketDistributor.sendToServer(WallJumpPayload.INSTANCE);
+        } else if (v.y < -V1Movement.WALL_SLIDE_SPEED && pushingInto(player, normal)) {
+            // Glissade : on avance vers le mur en tombant, la chute est freinée
+            player.setDeltaMovement(v.x, -V1Movement.WALL_SLIDE_SPEED, v.z);
+            player.fallDistance = 0;
+        }
+    }
+
+    /** Le joueur appuie sur une touche de déplacement qui va vers le mur. */
+    private static boolean pushingInto(LocalPlayer player, Vec3 normal) {
+        float forward = player.input.forwardImpulse;
+        float strafe = player.input.leftImpulse;
+        if (Math.abs(forward) < 0.01F && Math.abs(strafe) < 0.01F) {
+            return false;
+        }
+        float yaw = player.getYRot() * Mth.DEG_TO_RAD;
+        double x = strafe * Mth.cos(yaw) - forward * Mth.sin(yaw);
+        double z = forward * Mth.cos(yaw) + strafe * Mth.sin(yaw);
+        return x * normal.x + z * normal.z < 0;
+    }
+
+    /** Un autre joueur fait un wall jump : on lance son animation. */
+    public static void onRemoteWallJump(int entityId) {
+        Minecraft mc = Minecraft.getInstance();
+        Entity entity = mc.level == null ? null : mc.level.getEntity(entityId);
+        if (entity != null) {
+            WALL_JUMP_START.put(entityId, entity.tickCount);
+        }
+    }
+
+    /** Tick du début du dernier wall jump de ce joueur, ou null si aucun. */
+    public static Integer wallJumpStartTick(Player player) {
+        Integer start = WALL_JUMP_START.get(player.getId());
+        return start == null || start > player.tickCount ? null : start;
+    }
+
+    /** Ce joueur glisse le long d'un mur (pour l'animation) : en l'air, contre un mur, en train de descendre. */
+    public static boolean isWallSliding(Player player) {
+        return !player.onGround() && player.getY() < player.yo && V1Movement.wallNormal(player) != null;
     }
 
     private static void tryDash(LocalPlayer player) {
@@ -124,6 +202,8 @@ public final class V1MovementClient {
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         DASH_START.clear();
+        WALL_JUMP_START.clear();
+        wallJumps = 0;
         dashTicks = 0;
         stamina = V1Movement.STAMINA_MAX;
     }

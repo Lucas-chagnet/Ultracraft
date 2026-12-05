@@ -43,5 +43,13 @@ public final class ModNetwork {
                 (payload, context) -> V1MovementClient.onRemoteDash(payload.entityId()));
         registrar.playToClient(StaminaPayload.TYPE, StaminaPayload.STREAM_CODEC,
                 (payload, context) -> V1MovementClient.setStamina(payload.stamina()));
+        registrar.playToServer(WallJumpPayload.TYPE, WallJumpPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1MovementServer.onWallJump(player);
+                    }
+                });
+        registrar.playToClient(WallJumpStartPayload.TYPE, WallJumpStartPayload.STREAM_CODEC,
+                (payload, context) -> V1MovementClient.onRemoteWallJump(payload.entityId()));
     }
 }

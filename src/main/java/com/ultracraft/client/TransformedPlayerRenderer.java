@@ -1,6 +1,8 @@
 package com.ultracraft.client;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -57,7 +59,7 @@ public final class TransformedPlayerRenderer {
             float dt = Mth.clamp(age - lastAge, 0F, 0.1F);
             lastAge = age;
             if (suppressed) {
-                // Pendant le dash (qui recouvre tout), la course s'efface : à la fin du dash on revient
+                // Pendant un dash, wall jump ou glissade (qui recouvrent tout), la course s'efface : à la fin on revient
                 // vers l'idle, puis la course repart de son image de départ. Revenir directement vers
                 // une image de course quelconque ferait monter le bras pendant le fondu.
                 stopTarget = Float.NaN;
@@ -104,39 +106,79 @@ public final class TransformedPlayerRenderer {
             return w * w * (3F - 2F * w);
         }
     }
-    /** État de l'animation de dash de chaque joueur. */
-    private static final Map<Integer, DashState> DASH_STATE = new HashMap<>();
-    /** Fondu d'entrée du dash, en secondes (court : le dash ne dure que 0.25s). */
-    private static final float DASH_FADE_IN = 0.05F;
-    /** Après la fin de l'animation, temps pendant lequel la dernière image reste avant le fondu de sortie. */
-    private static final float DASH_HOLD = 0.1F;
-    /** Fondu de sortie du dash, en secondes. */
-    private static final float DASH_FADE_OUT = 0.15F;
+    /** Couches d'animation jouées par-dessus idle/course pour chaque joueur (dash, wall jump, glissade murale). */
+    private static final Map<Integer, Overlays> OVERLAYS = new HashMap<>();
 
-    private static final class DashState {
+    private static final class Overlays {
+        /** Dash : fondus courts (le dash ne dure que 0.25s), dernière image gardée si on enchaîne. */
+        final OneShotState dash = new OneShotState(0.05F, 0.1F, 0.15F, true);
+        /** Wall jump : rejoué depuis le début à chaque saut. */
+        final OneShotState wallJump = new OneShotState(0.05F, 0.05F, 0.2F, false);
+        final LoopState wallSlide = new LoopState(0.1F, 0.15F);
+    }
+
+    /** Animation jouée une fois à chaque déclenchement (dash, wall jump), avec fondus. */
+    private static final class OneShotState {
+        final float fadeIn;
+        /** Après la fin de l'animation, temps pendant lequel la dernière image reste avant le fondu de sortie. */
+        final float hold;
+        final float fadeOut;
+        /** Relancée avant la fin du fondu de sortie : garder la dernière image au lieu de rejouer l'animation. */
+        final boolean holdWhenChained;
+
         int startTick = Integer.MIN_VALUE;
         float weight;
         float lastAge;
-        /** Dash relancé avant la fin du précédent : on garde la dernière image au lieu de rejouer l'animation. */
         boolean chained;
         float animTime;
 
-        /** Avance l'état et renvoie le poids du dash (0 = pas de dash, 1 = dash), lissé. */
+        OneShotState(float fadeIn, float hold, float fadeOut, boolean holdWhenChained) {
+            this.fadeIn = fadeIn;
+            this.hold = hold;
+            this.fadeOut = fadeOut;
+            this.holdWhenChained = holdWhenChained;
+        }
+
+        /** Avance l'état et renvoie le poids de l'animation (0 = invisible, 1 = complète), lissé. */
         float update(Integer start, float ageTicks, float length) {
             float age = ageTicks / 20F;
             float dt = Mth.clamp(age - lastAge, 0F, 0.1F);
             lastAge = age;
             if (start != null && start != startTick) {
-                chained = weight > 0F && startTick != Integer.MIN_VALUE;
+                chained = holdWhenChained && weight > 0F && startTick != Integer.MIN_VALUE;
                 startTick = start;
             }
             float elapsed = start == null ? -1F : (ageTicks - start) / 20F;
-            boolean active = elapsed >= 0F && elapsed <= length + DASH_HOLD;
-            weight = active ? Math.min(1F, weight + dt / DASH_FADE_IN) : Math.max(0F, weight - dt / DASH_FADE_OUT);
+            boolean active = elapsed >= 0F && elapsed <= length + hold;
+            weight = active ? Math.min(1F, weight + dt / fadeIn) : Math.max(0F, weight - dt / fadeOut);
             if (weight <= 0F) {
                 chained = false;
             }
             animTime = chained ? length : Mth.clamp(elapsed, 0F, length);
+            float w = weight;
+            return w * w * (3F - 2F * w);
+        }
+    }
+
+    /** Animation en boucle tant qu'une condition est vraie (glissade murale), avec fondus. */
+    private static final class LoopState {
+        final float fadeIn;
+        final float fadeOut;
+        float weight;
+        float lastAge;
+        float animTime;
+
+        LoopState(float fadeIn, float fadeOut) {
+            this.fadeIn = fadeIn;
+            this.fadeOut = fadeOut;
+        }
+
+        float update(boolean active, float ageTicks) {
+            float age = ageTicks / 20F;
+            float dt = Mth.clamp(age - lastAge, 0F, 0.1F);
+            lastAge = age;
+            weight = active ? Math.min(1F, weight + dt / fadeIn) : Math.max(0F, weight - dt / fadeOut);
+            animTime = weight > 0F ? animTime + dt : 0F; // repart du début à chaque glissade
             float w = weight;
             return w * w * (3F - 2F * w);
         }
@@ -185,20 +227,48 @@ public final class TransformedPlayerRenderer {
         // on passe progressivement de idle à course selon la vitesse.
         BbAnimation idle = visual.idle(model);
         BbAnimation run = visual.run(model);
-        BbAnimation dash = visual.dash(model);
+        // Couches par-dessus idle/course, mélangées avec fondus, de la plus basse à la plus haute :
+        // glissade murale, wall jump, dash. La tête n'y est jamais animée : elle suit le regard.
+        Overlays overlays = OVERLAYS.computeIfAbsent(player.getId(), k -> new Overlays());
+        List<Map<BbModel.Bone, float[]>> overlayPoses = new ArrayList<>();
+        float[] overlayWeights = new float[3];
+        float overlayTotal = 0F;
 
-        // Dash : se mélange (avec fondu) par-dessus idle/course
-        Map<BbModel.Bone, float[]> dashPose = new HashMap<>();
-        float dashWeight = 0F;
-        if (dash != null) {
-            DashState dashState = DASH_STATE.computeIfAbsent(player.getId(), k -> new DashState());
-            dashWeight = dashState.update(V1MovementClient.dashStartTick(player), ageTicks, dash.length());
-            if (dashWeight > 0F) {
-                dash.pose(model, dashState.animTime, visual.headBone(), dashPose);
+        BbAnimation wallSlide = visual.wallSlide(model);
+        Map<BbModel.Bone, float[]> slidePose = new HashMap<>();
+        if (wallSlide != null) {
+            overlayWeights[0] = overlays.wallSlide.update(V1MovementClient.isWallSliding(player), ageTicks);
+            if (overlayWeights[0] > 0F) {
+                wallSlide.pose(model, overlays.wallSlide.animTime, visual.headBone(), slidePose);
             }
         }
+        overlayPoses.add(slidePose);
 
-        if (run != null || dashWeight > 0F) {
+        BbAnimation wallJump = visual.wallJump(model);
+        Map<BbModel.Bone, float[]> wallJumpPose = new HashMap<>();
+        if (wallJump != null) {
+            overlayWeights[1] = overlays.wallJump.update(V1MovementClient.wallJumpStartTick(player), ageTicks, wallJump.length());
+            if (overlayWeights[1] > 0F) {
+                wallJump.pose(model, overlays.wallJump.animTime, visual.headBone(), wallJumpPose);
+            }
+        }
+        overlayPoses.add(wallJumpPose);
+
+        BbAnimation dash = visual.dash(model);
+        Map<BbModel.Bone, float[]> dashPose = new HashMap<>();
+        if (dash != null) {
+            overlayWeights[2] = overlays.dash.update(V1MovementClient.dashStartTick(player), ageTicks, dash.length());
+            if (overlayWeights[2] > 0F) {
+                dash.pose(model, overlays.dash.animTime, visual.headBone(), dashPose);
+            }
+        }
+        overlayPoses.add(dashPose);
+
+        for (float w : overlayWeights) {
+            overlayTotal += w;
+        }
+
+        if (run != null || overlayTotal > 0F) {
             // Fondu idle -> course par quaternions. La tête n'est pas animée par la course : elle suit le regard.
             Map<BbModel.Bone, float[]> idlePose = new HashMap<>();
             Map<BbModel.Bone, float[]> runPose = new HashMap<>();
@@ -206,7 +276,7 @@ public final class TransformedPlayerRenderer {
                 idle.pose(model, ageSeconds * visual.idleSpeed(), null, idlePose);
             }
             if (run == null) {
-                model.blendPoses(idlePose, idlePose, 0F, dashPose, dashWeight);
+                model.blendPoses(idlePose, idlePose, 0F, overlayPoses, overlayWeights);
             } else {
                 // Les fondus idle <-> course se font toujours à l'image de la course la plus proche
                 // de l'idle : au départ la course part de là, et à l'arrêt elle finit son pas
@@ -218,13 +288,13 @@ public final class TransformedPlayerRenderer {
                 // Vrai déplacement horizontal du dernier tick (réagit plus vite et plus régulièrement
                 // que la vitesse d'animation vanilla, qui diminue lentement après l'arrêt)
                 double moved = Math.sqrt(Mth.square(player.getX() - player.xo) + Mth.square(player.getZ() - player.zo));
-                float w = state.update(moved > MOVING_THRESHOLD, dashWeight > 0F, ageSeconds, phase, run.length(), visual.runSpeed());
+                float w = state.update(moved > MOVING_THRESHOLD, overlayTotal > 0F, ageSeconds, phase, run.length(), visual.runSpeed());
                 run.pose(model, state.runTime, visual.headBone(), runPose);
                 BbModel.Bone headBone = visual.headBone() == null ? null : model.bone(visual.headBone());
                 if (headBone != null && idlePose.containsKey(headBone)) {
                     runPose.put(headBone, idlePose.get(headBone)); // la tête garde l'idle
                 }
-                model.blendPoses(idlePose, runPose, w, dashPose, dashWeight);
+                model.blendPoses(idlePose, runPose, w, overlayPoses, overlayWeights);
             }
         } else if (idle != null) {
             idle.apply(model, ageSeconds * visual.idleSpeed(), 1F);

@@ -90,19 +90,28 @@ public final class BbModel {
      * @param weight 0 = pose a, 1 = pose b
      */
     public void blendPoses(Map<Bone, float[]> a, Map<Bone, float[]> b, float weight) {
-        blendPoses(a, b, weight, Map.of(), 0F);
+        blendPoses(a, b, weight, List.of(), new float[0]);
     }
 
     /**
-     * Comme {@link #blendPoses(Map, Map, float)}, puis fondu du résultat vers une 3e pose c
-     * (ex : le dash par-dessus idle/course). Les os absents de c gardent le résultat a/b.
-     * @param overlayWeight 0 = résultat a/b, 1 = pose c
+     * Comme {@link #blendPoses(Map, Map, float)}, puis fondu du résultat vers d'autres poses,
+     * l'une après l'autre (ex : glissade murale, wall jump, dash par-dessus idle/course).
+     * Les os absents d'une couche gardent le résultat des couches du dessous.
+     * @param overlayWeights pour chaque couche : 0 = invisible, 1 = remplace le dessous
      */
     public void blendPoses(Map<Bone, float[]> a, Map<Bone, float[]> b, float weight,
-                           Map<Bone, float[]> c, float overlayWeight) {
+                           List<Map<Bone, float[]>> overlays, float[] overlayWeights) {
+        int n = overlays.size();
         for (Bone root : roots) {
-            blendBone(root, a, b, weight, c, overlayWeight, new Quaternionf(), new Quaternionf(),
-                    new Quaternionf(), new Quaternionf(), new Quaternionf());
+            Quaternionf[] layers = new Quaternionf[n];
+            Quaternionf[] stages = new Quaternionf[n + 1];
+            for (int i = 0; i < n; i++) {
+                layers[i] = new Quaternionf();
+            }
+            for (int i = 0; i <= n; i++) {
+                stages[i] = new Quaternionf();
+            }
+            blendBone(root, a, b, weight, overlays, overlayWeights, new Quaternionf(), new Quaternionf(), layers, stages);
         }
     }
 
@@ -111,11 +120,14 @@ public final class BbModel {
      * puis reconverties en rotation locale par rapport au parent déjà mélangé. Ainsi, quand une
      * animation fait tourner un parent et compense avec ses enfants, le membre va directement
      * d'une pose à l'autre au lieu de partir en l'air au milieu du fondu.
+     * @param parentLayers  orientation du parent dans chaque couche, seule
+     * @param parentStages  orientation du parent après chaque étape du mélange (0 = a/b, i+1 = après la couche i)
      */
     private static void blendBone(Bone bone, Map<Bone, float[]> a, Map<Bone, float[]> b, float weight,
-                                  Map<Bone, float[]> c, float overlayWeight,
-                                  Quaternionf parentA, Quaternionf parentB, Quaternionf parentBase,
-                                  Quaternionf parentC, Quaternionf parentFinal) {
+                                  List<Map<Bone, float[]>> overlays, float[] overlayWeights,
+                                  Quaternionf parentA, Quaternionf parentB,
+                                  Quaternionf[] parentLayers, Quaternionf[] parentStages) {
+        int n = overlays.size();
         float[] zero = new float[6];
         float[] pa = a.getOrDefault(bone, zero);
         float[] pb = b.getOrDefault(bone, zero);
@@ -123,25 +135,30 @@ public final class BbModel {
         Quaternionf qb = bone.eulerToQuat(pb);
         Quaternionf globalA = new Quaternionf(parentA).mul(qa);
         Quaternionf globalB = new Quaternionf(parentB).mul(qb);
-        Quaternionf globalBase = new Quaternionf(globalA).slerp(globalB, weight);
-        Quaternionf localBase = new Quaternionf(parentBase).conjugate().mul(globalBase);
+        Quaternionf[] layers = new Quaternionf[n];
+        Quaternionf[] stages = new Quaternionf[n + 1];
+        stages[0] = new Quaternionf(globalA).slerp(globalB, weight);
+        Quaternionf local = new Quaternionf(parentStages[0]).conjugate().mul(stages[0]);
         // Un os transforme x en R(x - pivot) + pivot + offset. On réécrit cela comme une rotation
         // autour de son vrai centre (ex : l'épaule) plus un déplacement t, et on mélange t.
         // Sinon, pour un os pivotant aux pieds, le décalage qui compense la rotation est mélangé
         // en ligne droite alors que la rotation suit un arc : le membre se décroche et monte.
-        Vector3f tBase = centerTranslation(bone, qa, pa).lerp(centerTranslation(bone, qb, pb), weight);
+        Vector3f t = centerTranslation(bone, qa, pa).lerp(centerTranslation(bone, qb, pb), weight);
 
-        // 3e pose (par-dessus) : un os qu'elle n'anime pas garde le résultat a/b
-        float[] pc = c.get(bone);
-        Quaternionf qc = pc != null ? bone.eulerToQuat(pc) : new Quaternionf(localBase);
-        Vector3f tc = pc != null ? centerTranslation(bone, qc, pc) : new Vector3f(tBase);
-        Quaternionf globalC = new Quaternionf(parentC).mul(qc);
-        Quaternionf globalFinal = overlayWeight <= 0F ? new Quaternionf(globalBase)
-                : new Quaternionf(globalBase).slerp(globalC, overlayWeight);
-        Quaternionf q = new Quaternionf(parentFinal).conjugate().mul(globalFinal);
-        Vector3f t = new Vector3f(tBase).lerp(tc, overlayWeight);
+        for (int i = 0; i < n; i++) {
+            // Couche i : un os qu'elle n'anime pas garde le résultat des couches du dessous
+            float[] pc = overlays.get(i).get(bone);
+            float w = overlayWeights[i];
+            Quaternionf qc = pc != null ? bone.eulerToQuat(pc) : new Quaternionf(local);
+            Vector3f tc = pc != null ? centerTranslation(bone, qc, pc) : new Vector3f(t);
+            layers[i] = new Quaternionf(parentLayers[i]).mul(qc);
+            stages[i + 1] = w <= 0F ? new Quaternionf(stages[i]) : new Quaternionf(stages[i]).slerp(layers[i], w);
+            local = new Quaternionf(parentStages[i + 1]).conjugate().mul(stages[i + 1]);
+            t = new Vector3f(t).lerp(tc, w);
+        }
 
         // offset = t - R(centre - pivot) - pivot + centre
+        Quaternionf q = local;
         float[] ce = bone.blendCenter, p = bone.pivot;
         Vector3f rc = q.transform(new Vector3f(ce[0] - p[0], ce[1] - p[1], ce[2] - p[2]));
         bone.poseRotation = q;
@@ -150,7 +167,7 @@ public final class BbModel {
         bone.offset[2] += t.z - rc.z - p[2] + ce[2];
 
         for (Bone child : bone.children) {
-            blendBone(child, a, b, weight, c, overlayWeight, globalA, globalB, globalBase, globalC, globalFinal);
+            blendBone(child, a, b, weight, overlays, overlayWeights, globalA, globalB, layers, stages);
         }
     }
 

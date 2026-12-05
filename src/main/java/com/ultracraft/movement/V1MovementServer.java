@@ -7,11 +7,13 @@ import java.util.UUID;
 import com.ultracraft.Ultracraft;
 import com.ultracraft.network.DashStartPayload;
 import com.ultracraft.network.StaminaPayload;
+import com.ultracraft.network.WallJumpStartPayload;
 import com.ultracraft.transformation.ModAttachments;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingFallEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -56,6 +58,22 @@ public final class V1MovementServer {
         }
         // Dans tous les cas on recale l'endurance du client sur celle du serveur
         PacketDistributor.sendToPlayer(player, new StaminaPayload(state.stamina));
+    }
+
+    /** Le client a fait un wall jump : on prévient les autres joueurs pour l'animation. */
+    public static void onWallJump(ServerPlayer player) {
+        if (isV1(player)) {
+            player.fallDistance = 0;
+            PacketDistributor.sendToPlayersTrackingEntity(player, new WallJumpStartPayload(player.getId()));
+        }
+    }
+
+    /** Comme dans Ultrakill, V1 ne prend pas de dégâts de chute. */
+    @SubscribeEvent
+    static void onFall(LivingFallEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && isV1(player)) {
+            event.setCanceled(true);
+        }
     }
 
     @SubscribeEvent

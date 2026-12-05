@@ -28,6 +28,8 @@ public final class TransformationVisuals {
      * @param headPivot        point autour duquel la tête tourne (coordonnées Blockbench, ici le haut du cou)
      * @param runSpeed         vitesse de l'animation de course (1 = normale, 4.5 = 450 %)
      * @param dashAnimations   noms possibles de l'animation de dash
+     * @param wallJumpAnimations  noms possibles de l'animation de wall jump (jouée une fois)
+     * @param wallSlideAnimations noms possibles de l'animation de glissade contre un mur (en boucle)
      */
     public record Visual(float scale,
                          String headBone,
@@ -42,7 +44,9 @@ public final class TransformationVisuals {
                          List<String> fixedUnderHead,
                          float[] headPivot,
                          float runSpeed,
-                         List<String> dashAnimations) {
+                         List<String> dashAnimations,
+                         List<String> wallJumpAnimations,
+                         List<String> wallSlideAnimations) {
 
         public BbAnimation idle(BbModel model) {
             return find(model, idleAnimations);
@@ -58,6 +62,14 @@ public final class TransformationVisuals {
 
         public BbAnimation dash(BbModel model) {
             return find(model, dashAnimations);
+        }
+
+        public BbAnimation wallJump(BbModel model) {
+            return find(model, wallJumpAnimations);
+        }
+
+        public BbAnimation wallSlide(BbModel model) {
+            return find(model, wallSlideAnimations);
         }
 
         private static BbAnimation find(BbModel model, List<String> names) {
@@ -88,7 +100,9 @@ public final class TransformationVisuals {
                 List.of("cou"),
                 new float[] { 0F, 13.05F, -1.5F },
                 4.5F,
-                List.of("dash")));
+                List.of("dash"),
+                List.of("walljump", "wall_jump"),
+                List.of("wallslide", "wall_slide")));
     }
 
     private TransformationVisuals() {
