@@ -26,6 +26,7 @@ public final class TransformationClientEvents {
     @SubscribeEvent
     static void registerKeys(RegisterKeyMappingsEvent event) {
         event.register(ModKeyMappings.TRANSFORMATION_WHEEL);
+        event.register(ModKeyMappings.DASH);
     }
 
     /** Chargement des modèles .bbmodel des transformations. */

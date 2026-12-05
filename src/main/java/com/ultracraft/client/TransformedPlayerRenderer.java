@@ -53,10 +53,19 @@ public final class TransformedPlayerRenderer {
         }
 
         /** Avance l'état et renvoie le poids de la course (0 = idle, 1 = course), lissé. */
-        float update(boolean moving, float age, float phase, float length, float speed) {
+        float update(boolean moving, boolean suppressed, float age, float phase, float length, float speed) {
             float dt = Mth.clamp(age - lastAge, 0F, 0.1F);
             lastAge = age;
-            if (moving) {
+            if (suppressed) {
+                // Pendant le dash (qui recouvre tout), la course s'efface : à la fin du dash on revient
+                // vers l'idle, puis la course repart de son image de départ. Revenir directement vers
+                // une image de course quelconque ferait monter le bras pendant le fondu.
+                stopTarget = Float.NaN;
+                weight = Math.max(0F, weight - dt / BLEND_SECONDS);
+                if (weight <= 0F) {
+                    runTime = phase;
+                }
+            } else if (moving) {
                 stopTarget = Float.NaN;
                 if (weight < 1F) {
                     weight = Math.min(1F, weight + dt / BLEND_SECONDS); // fondu, course figée à l'image de départ
@@ -95,6 +104,44 @@ public final class TransformedPlayerRenderer {
             return w * w * (3F - 2F * w);
         }
     }
+    /** État de l'animation de dash de chaque joueur. */
+    private static final Map<Integer, DashState> DASH_STATE = new HashMap<>();
+    /** Fondu d'entrée du dash, en secondes (court : le dash ne dure que 0.25s). */
+    private static final float DASH_FADE_IN = 0.05F;
+    /** Après la fin de l'animation, temps pendant lequel la dernière image reste avant le fondu de sortie. */
+    private static final float DASH_HOLD = 0.1F;
+    /** Fondu de sortie du dash, en secondes. */
+    private static final float DASH_FADE_OUT = 0.15F;
+
+    private static final class DashState {
+        int startTick = Integer.MIN_VALUE;
+        float weight;
+        float lastAge;
+        /** Dash relancé avant la fin du précédent : on garde la dernière image au lieu de rejouer l'animation. */
+        boolean chained;
+        float animTime;
+
+        /** Avance l'état et renvoie le poids du dash (0 = pas de dash, 1 = dash), lissé. */
+        float update(Integer start, float ageTicks, float length) {
+            float age = ageTicks / 20F;
+            float dt = Mth.clamp(age - lastAge, 0F, 0.1F);
+            lastAge = age;
+            if (start != null && start != startTick) {
+                chained = weight > 0F && startTick != Integer.MIN_VALUE;
+                startTick = start;
+            }
+            float elapsed = start == null ? -1F : (ageTicks - start) / 20F;
+            boolean active = elapsed >= 0F && elapsed <= length + DASH_HOLD;
+            weight = active ? Math.min(1F, weight + dt / DASH_FADE_IN) : Math.max(0F, weight - dt / DASH_FADE_OUT);
+            if (weight <= 0F) {
+                chained = false;
+            }
+            animTime = chained ? length : Mth.clamp(elapsed, 0F, length);
+            float w = weight;
+            return w * w * (3F - 2F * w);
+        }
+    }
+
     /** Image de départ de chaque animation de course (la plus proche de l'idle), calculée une fois. */
     private static final Map<BbAnimation, Float> RUN_PHASE = new java.util.IdentityHashMap<>();
 
@@ -138,30 +185,47 @@ public final class TransformedPlayerRenderer {
         // on passe progressivement de idle à course selon la vitesse.
         BbAnimation idle = visual.idle(model);
         BbAnimation run = visual.run(model);
-        if (run != null) {
+        BbAnimation dash = visual.dash(model);
+
+        // Dash : se mélange (avec fondu) par-dessus idle/course
+        Map<BbModel.Bone, float[]> dashPose = new HashMap<>();
+        float dashWeight = 0F;
+        if (dash != null) {
+            DashState dashState = DASH_STATE.computeIfAbsent(player.getId(), k -> new DashState());
+            dashWeight = dashState.update(V1MovementClient.dashStartTick(player), ageTicks, dash.length());
+            if (dashWeight > 0F) {
+                dash.pose(model, dashState.animTime, visual.headBone(), dashPose);
+            }
+        }
+
+        if (run != null || dashWeight > 0F) {
             // Fondu idle -> course par quaternions. La tête n'est pas animée par la course : elle suit le regard.
             Map<BbModel.Bone, float[]> idlePose = new HashMap<>();
             Map<BbModel.Bone, float[]> runPose = new HashMap<>();
             if (idle != null) {
                 idle.pose(model, ageSeconds * visual.idleSpeed(), null, idlePose);
             }
-            // Les fondus idle <-> course se font toujours à l'image de la course la plus proche
-            // de l'idle : au départ la course part de là, et à l'arrêt elle finit son pas
-            // jusque-là avant de revenir à l'idle. Ailleurs, certaines poses sont trop loin
-            // de l'idle et les bras feraient un grand arc (vers le haut) pendant le fondu.
-            float phase = RUN_PHASE.computeIfAbsent(run,
-                    r -> r.closestTimeTo(model, idle, 0F, visual.headBone()));
-            RunState state = RUN_STATE.computeIfAbsent(player.getId(), k -> new RunState(phase, ageSeconds));
-            // Vrai déplacement horizontal du dernier tick (réagit plus vite et plus régulièrement
-            // que la vitesse d'animation vanilla, qui diminue lentement après l'arrêt)
-            double moved = Math.sqrt(Mth.square(player.getX() - player.xo) + Mth.square(player.getZ() - player.zo));
-            float w = state.update(moved > MOVING_THRESHOLD, ageSeconds, phase, run.length(), visual.runSpeed());
-            run.pose(model, state.runTime, visual.headBone(), runPose);
-            BbModel.Bone headBone = visual.headBone() == null ? null : model.bone(visual.headBone());
-            if (headBone != null && idlePose.containsKey(headBone)) {
-                runPose.put(headBone, idlePose.get(headBone)); // la tête garde l'idle
+            if (run == null) {
+                model.blendPoses(idlePose, idlePose, 0F, dashPose, dashWeight);
+            } else {
+                // Les fondus idle <-> course se font toujours à l'image de la course la plus proche
+                // de l'idle : au départ la course part de là, et à l'arrêt elle finit son pas
+                // jusque-là avant de revenir à l'idle. Ailleurs, certaines poses sont trop loin
+                // de l'idle et les bras feraient un grand arc (vers le haut) pendant le fondu.
+                float phase = RUN_PHASE.computeIfAbsent(run,
+                        r -> r.closestTimeTo(model, idle, 0F, visual.headBone()));
+                RunState state = RUN_STATE.computeIfAbsent(player.getId(), k -> new RunState(phase, ageSeconds));
+                // Vrai déplacement horizontal du dernier tick (réagit plus vite et plus régulièrement
+                // que la vitesse d'animation vanilla, qui diminue lentement après l'arrêt)
+                double moved = Math.sqrt(Mth.square(player.getX() - player.xo) + Mth.square(player.getZ() - player.zo));
+                float w = state.update(moved > MOVING_THRESHOLD, dashWeight > 0F, ageSeconds, phase, run.length(), visual.runSpeed());
+                run.pose(model, state.runTime, visual.headBone(), runPose);
+                BbModel.Bone headBone = visual.headBone() == null ? null : model.bone(visual.headBone());
+                if (headBone != null && idlePose.containsKey(headBone)) {
+                    runPose.put(headBone, idlePose.get(headBone)); // la tête garde l'idle
+                }
+                model.blendPoses(idlePose, runPose, w, dashPose, dashWeight);
             }
-            model.blendPoses(idlePose, runPose, w);
         } else if (idle != null) {
             idle.apply(model, ageSeconds * visual.idleSpeed(), 1F);
         }

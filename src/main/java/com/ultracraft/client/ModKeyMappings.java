@@ -19,6 +19,14 @@ public final class ModKeyMappings {
             GLFW.GLFW_KEY_R,
             CATEGORY);
 
+    /** Dash de V1 (Alt gauche par défaut). */
+    public static final KeyMapping DASH = new KeyMapping(
+            "key.ultracraft.dash",
+            KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_LEFT_ALT,
+            CATEGORY);
+
     private ModKeyMappings() {
     }
 }

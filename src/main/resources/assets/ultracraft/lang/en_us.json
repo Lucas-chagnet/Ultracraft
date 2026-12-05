@@ -2,7 +2,6 @@
   "itemGroup.ultracraft": "Ultracraft Tab",
   "block.ultracraft.example_block": "Example Block",
   "item.ultracraft.example_item": "Example Item",
-
   "ultracraft.configuration.title": "Ultracraft Configs",
   "ultracraft.configuration.section.ultracraft.common.toml": "Ultracraft Configs",
   "ultracraft.configuration.section.ultracraft.common.toml.title": "Ultracraft Configs",
@@ -10,7 +9,6 @@
   "ultracraft.configuration.logDirtBlock": "Log Dirt Block",
   "ultracraft.configuration.magicNumberIntroduction": "Magic Number Text",
   "ultracraft.configuration.magicNumber": "Magic Number",
-
   "key.categories.ultracraft": "Ultracraft",
   "key.ultracraft.transformation_wheel": "Transformation wheel",
   "screen.ultracraft.transformation_wheel": "Transformations",
@@ -20,5 +18,6 @@
   "message.ultracraft.transformed": "Transformed: %s",
   "message.ultracraft.detransformed": "Transformation ended",
   "message.ultracraft.no_armor": "You cannot wear armor while transformed",
-  "hud.ultracraft.transformation": "Transformation: %s"
+  "hud.ultracraft.transformation": "Transformation: %s",
+  "key.ultracraft.dash": "Dash (V1)"
 }

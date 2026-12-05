@@ -27,6 +27,7 @@ public final class TransformationVisuals {
      * @param fixedUnderHead   os enfants de la tête qui ne tournent pas avec le regard (ex : le cou)
      * @param headPivot        point autour duquel la tête tourne (coordonnées Blockbench, ici le haut du cou)
      * @param runSpeed         vitesse de l'animation de course (1 = normale, 4.5 = 450 %)
+     * @param dashAnimations   noms possibles de l'animation de dash
      */
     public record Visual(float scale,
                          String headBone,
@@ -40,7 +41,8 @@ public final class TransformationVisuals {
                          float idleSpeed,
                          List<String> fixedUnderHead,
                          float[] headPivot,
-                         float runSpeed) {
+                         float runSpeed,
+                         List<String> dashAnimations) {
 
         public BbAnimation idle(BbModel model) {
             return find(model, idleAnimations);
@@ -52,6 +54,10 @@ public final class TransformationVisuals {
 
         public BbAnimation attack(BbModel model) {
             return find(model, attackAnimations);
+        }
+
+        public BbAnimation dash(BbModel model) {
+            return find(model, dashAnimations);
         }
 
         private static BbAnimation find(BbModel model, List<String> names) {
@@ -81,7 +87,8 @@ public final class TransformationVisuals {
                 0.25F,
                 List.of("cou"),
                 new float[] { 0F, 13.05F, -1.5F },
-                4.5F));
+                4.5F,
+                List.of("dash")));
     }
 
     private TransformationVisuals() {

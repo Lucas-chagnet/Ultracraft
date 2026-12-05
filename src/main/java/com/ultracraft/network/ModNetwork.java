@@ -2,6 +2,8 @@ package com.ultracraft.network;
 
 import com.ultracraft.Ultracraft;
 import com.ultracraft.client.ClientTransformationData;
+import com.ultracraft.client.V1MovementClient;
+import com.ultracraft.movement.V1MovementServer;
 import com.ultracraft.transformation.TransformationManager;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -29,5 +31,17 @@ public final class ModNetwork {
 
         registrar.playToClient(SyncTransformationPayload.TYPE, SyncTransformationPayload.STREAM_CODEC,
                 (payload, context) -> ClientTransformationData.set(payload.entityId(), payload.transformationId()));
+
+        // Mouvements de V1
+        registrar.playToServer(DashPayload.TYPE, DashPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1MovementServer.onDash(player);
+                    }
+                });
+        registrar.playToClient(DashStartPayload.TYPE, DashStartPayload.STREAM_CODEC,
+                (payload, context) -> V1MovementClient.onRemoteDash(payload.entityId()));
+        registrar.playToClient(StaminaPayload.TYPE, StaminaPayload.STREAM_CODEC,
+                (payload, context) -> V1MovementClient.setStamina(payload.stamina()));
     }
 }
