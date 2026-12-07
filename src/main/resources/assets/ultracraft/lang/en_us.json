@@ -21,5 +21,7 @@
   "hud.ultracraft.transformation": "Transformation: %s",
   "key.ultracraft.dash": "Dash (V1)",
   "key.ultracraft.slide": "Slide (V1)",
-  "key.ultracraft.punch": "Punch (V1)"
+  "key.ultracraft.punch": "Punch (V1)",
+  "entity.ultracraft.revolver_bullet": "Revolver Bullet",
+  "entity.ultracraft.coin": "Coin"
 }

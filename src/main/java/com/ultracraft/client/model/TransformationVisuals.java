@@ -32,7 +32,9 @@ public final class TransformationVisuals {
      * @param wallSlideAnimations noms possibles de l'animation de glissade contre un mur (en boucle)
      * @param slideAnimations     noms possibles de l'animation de glissade au sol (en boucle)
      * @param attackSpeed         vitesse de l'animation de coup (2.5 = 250 %)
+     * @param revolverBone        os du revolver, caché quand le revolver est rangé
      * @param parryAnimations     noms possibles de l'animation de parry (jouée quand un projectile est renvoyé)
+     * @param revolverAnimations  noms possibles de l'animation du revolver (1re image = arme en main, jouée à chaque tir)
      * @param mirrored            modèle dessiné en miroir (gauche et droite inversées, animations comprises)
      */
     public record Visual(float scale,
@@ -54,7 +56,14 @@ public final class TransformationVisuals {
                          List<String> slideAnimations,
                          float attackSpeed,
                          boolean mirrored,
-                         List<String> parryAnimations) {
+                         List<String> parryAnimations,
+                         String revolverBone,
+                         List<String> revolverAnimations) {
+
+        /** Animation du revolver : sa 1re image est la pose arme en main, jouée en entier à chaque tir. */
+        public BbAnimation revolver(BbModel model) {
+            return find(model, revolverAnimations);
+        }
 
         public BbAnimation idle(BbModel model) {
             return find(model, idleAnimations);
@@ -122,7 +131,9 @@ public final class TransformationVisuals {
                 List.of("slide", "glissade"),
                 2.5F,
                 true,
-                List.of("parry")));
+                List.of("parry"),
+                "revolver",
+                List.of("revolver")));
     }
 
     private TransformationVisuals() {

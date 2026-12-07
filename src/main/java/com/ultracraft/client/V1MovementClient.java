@@ -12,6 +12,7 @@ import com.ultracraft.network.DashPayload;
 import com.ultracraft.network.PunchPayload;
 import com.ultracraft.network.SlidePayload;
 import com.ultracraft.network.WallJumpPayload;
+import com.ultracraft.weapon.V1Weapons;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -314,6 +315,7 @@ public final class V1MovementClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (!event.isAttack() || player == null || !isV1(player) || player.isSpectator()
+                || WeaponClient.selected() != V1Weapons.NONE // arme sortie : le clic gauche tire
                 || !player.getMainHandItem().isEmpty()
                 || (mc.hitResult != null && mc.hitResult.getType() == HitResult.Type.BLOCK)) {
             return;

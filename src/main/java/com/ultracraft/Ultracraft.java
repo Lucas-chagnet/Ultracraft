@@ -77,6 +77,8 @@ public class Ultracraft {
         CREATIVE_MODE_TABS.register(modEventBus);
         // Données de transformation stockées sur le joueur
         com.ultracraft.transformation.ModAttachments.ATTACHMENT_TYPES.register(modEventBus);
+        // Entités (balle du revolver)
+        com.ultracraft.weapon.ModEntities.ENTITY_TYPES.register(modEventBus);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (Ultracraft) to respond directly to events.

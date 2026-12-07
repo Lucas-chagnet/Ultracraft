@@ -4,9 +4,11 @@ import com.ultracraft.Ultracraft;
 import com.ultracraft.client.ClientTransformationData;
 import com.ultracraft.client.ParryEffects;
 import com.ultracraft.client.V1MovementClient;
+import com.ultracraft.client.WeaponClient;
 import com.ultracraft.combat.V1Punch;
 import com.ultracraft.movement.V1MovementServer;
 import com.ultracraft.transformation.TransformationManager;
+import com.ultracraft.weapon.V1Weapons;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -65,6 +67,35 @@ public final class ModNetwork {
                         V1Punch.onPunch(player);
                     }
                 });
+        // Armes de V1
+        registrar.playToServer(SelectWeaponPayload.TYPE, SelectWeaponPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Weapons.onSelect(player, payload.weapon(), payload.variant());
+                    }
+                });
+        registrar.playToServer(ShootPayload.TYPE, ShootPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Weapons.onShoot(player);
+                    }
+                });
+        registrar.playToServer(ThrowCoinPayload.TYPE, ThrowCoinPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Weapons.onThrowCoin(player);
+                    }
+                });
+        registrar.playToServer(ChargedShotPayload.TYPE, ChargedShotPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Weapons.onChargedShot(player);
+                    }
+                });
+        registrar.playToClient(WeaponStatePayload.TYPE, WeaponStatePayload.STREAM_CODEC,
+                (payload, context) -> WeaponClient.onRemoteWeapon(payload.entityId(), payload.weapon(), payload.variant()));
+        registrar.playToClient(LaserBeamPayload.TYPE, LaserBeamPayload.STREAM_CODEC,
+                (payload, context) -> WeaponClient.onLaser(payload.from(), payload.to()));
         registrar.playToClient(ParryPayload.TYPE, ParryPayload.STREAM_CODEC,
                 (payload, context) -> ParryEffects.onParry(payload.entityId()));
         registrar.playToClient(SlideStatePayload.TYPE, SlideStatePayload.STREAM_CODEC,

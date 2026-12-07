@@ -1,0 +1,269 @@
+package com.ultracraft.weapon;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import com.ultracraft.Ultracraft;
+import com.ultracraft.movement.V1Movement;
+import com.ultracraft.network.LaserBeamPayload;
+import com.ultracraft.network.WeaponStatePayload;
+import com.ultracraft.transformation.ModAttachments;
+
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * Armes de V1 (côté serveur). Elles font partie de la transformation : pas d'objet dans l'inventaire.
+ * Pour l'instant : le revolver (balle très rapide au clic gauche, laser chargé au clic droit).
+ */
+@EventBusSubscriber(modid = Ultracraft.MODID)
+public final class V1Weapons {
+    public static final int NONE = 0;
+    public static final int REVOLVER = 1;
+    /** Nombre d'armes (aucune comprise), pour la molette. */
+    public static final int COUNT = 2;
+
+    /** Variantes du revolver (touche E pour changer). */
+    public static final int REVOLVER_PIERCER = 0;
+    public static final int REVOLVER_MARKSMAN = 1;
+    public static final int REVOLVER_VARIANTS = 2;
+
+    /** Marksman : nombre max de pièces, temps pour en récupérer une (ticks), temps entre deux lancers. */
+    public static final int MAX_COINS = 4;
+    public static final int COIN_RECHARGE_TICKS = 40;
+    public static final int COIN_THROW_COOLDOWN_TICKS = 4;
+    /** Vitesse du lancer : vers l'avant et vers le haut (blocs par tick). */
+    private static final double COIN_FORWARD_SPEED = 0.5;
+    private static final double COIN_UP_SPEED = 0.55;
+
+    /** Temps entre deux balles (ticks). */
+    public static final int SHOOT_COOLDOWN_TICKS = 6;
+    /** Vitesse de la balle (blocs par tick). */
+    public static final float BULLET_SPEED = 5F;
+    public static final float BULLET_DAMAGE = 4F;
+
+    /** Temps à maintenir le clic droit pour charger le laser (ticks). */
+    public static final int CHARGE_TICKS = 20;
+    /** Temps entre deux lasers (ticks). */
+    public static final int LASER_COOLDOWN_TICKS = 20;
+    public static final double LASER_RANGE = 64;
+    public static final float LASER_DAMAGE = 14F;
+
+    private static final Map<UUID, Integer> WEAPON = new HashMap<>();
+    private static final Map<UUID, Integer> VARIANT = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_SHOT = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_LASER = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_COIN = new HashMap<>();
+    /** Pièces disponibles et tick de la dernière recharge. */
+    private static final Map<UUID, int[]> COINS = new HashMap<>();
+
+    private V1Weapons() {
+    }
+
+    private static boolean canUse(ServerPlayer player) {
+        return V1Movement.isV1(player.getData(ModAttachments.ACTIVE_TRANSFORMATION)) && !player.isSpectator();
+    }
+
+    public static int weapon(ServerPlayer player) {
+        return canUse(player) ? WEAPON.getOrDefault(player.getUUID(), NONE) : NONE;
+    }
+
+    /** Variante de l'arme choisie par le joueur. */
+    public static int variant(ServerPlayer player) {
+        return VARIANT.getOrDefault(player.getUUID(), 0);
+    }
+
+    /** Le client sort ou range une arme, ou change de variante. */
+    public static void onSelect(ServerPlayer player, int weapon, int variant) {
+        if (weapon < 0 || weapon >= COUNT || variant < 0 || variant >= REVOLVER_VARIANTS
+                || (!canUse(player) && weapon != NONE)) {
+            return;
+        }
+        WEAPON.put(player.getUUID(), weapon);
+        VARIANT.put(player.getUUID(), variant);
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+                new WeaponStatePayload(player.getId(), weapon, variant));
+    }
+
+    /** Recharge passée ? (un peu de tolérance : les ticks client et serveur ne tombent pas pile) */
+    private static boolean ready(Map<UUID, Integer> last, ServerPlayer player, int cooldown) {
+        Integer t = last.get(player.getUUID());
+        return t == null || player.tickCount < t || player.tickCount - t >= cooldown - 2;
+    }
+
+    /** Position du canon par rapport aux yeux (blocs) : devant, à droite, en dessous. */
+    private static final double MUZZLE_FORWARD = 0.9;
+    private static final double MUZZLE_RIGHT = 0.3;
+    private static final double MUZZLE_DOWN = 0.2;
+    /** Portée de la visée des balles (blocs) : point visé au centre de l'écran. */
+    private static final double BULLET_AIM_RANGE = 128;
+    /** En dessous de cette distance au canon (blocs), la balle part tout droit. */
+    private static final double MIN_AIM_DISTANCE = 1.5;
+
+    /** Bout du canon du revolver (dans les yeux si un mur est entre les yeux et le canon). */
+    static Vec3 muzzle(ServerPlayer player) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 look = player.getLookAngle();
+        Vec3 right = look.cross(new Vec3(0, 1, 0));
+        right = right.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : right.normalize();
+        Vec3 up = right.cross(look).normalize();
+        Vec3 muzzle = eye.add(look.scale(MUZZLE_FORWARD)).add(right.scale(MUZZLE_RIGHT)).subtract(up.scale(MUZZLE_DOWN));
+        HitResult wall = player.level().clip(new ClipContext(eye, muzzle, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player));
+        return wall.getType() == HitResult.Type.MISS ? muzzle : eye;
+    }
+
+    /** Point visé au centre de l'écran : premier bloc ou ennemi devant les yeux, sinon au bout de la portée. */
+    private static Vec3 aimPoint(ServerPlayer player, double range) {
+        Level level = player.level();
+        Vec3 from = player.getEyePosition();
+        Vec3 to = from.add(player.getLookAngle().scale(range));
+        HitResult block = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        if (block.getType() != HitResult.Type.MISS) {
+            to = block.getLocation();
+        }
+        EntityHitResult entity = ProjectileUtil.getEntityHitResult(level, player, from, to,
+                new AABB(from, to).inflate(1.0), e -> e.isPickable() && !e.isSpectator() && e.isAlive());
+        if (entity == null) {
+            return to;
+        }
+        // point touché sur la boîte de l'ennemi (getLocation() donne ses pieds)
+        final Vec3 end = to;
+        return entity.getEntity().getBoundingBox().clip(from, end).orElse(entity.getEntity().getBoundingBox().getCenter());
+    }
+
+    /** Clic gauche, revolver sorti : une balle. */
+    public static void onShoot(ServerPlayer player) {
+        if (weapon(player) != REVOLVER || !ready(LAST_SHOT, player, SHOOT_COOLDOWN_TICKS)) {
+            return;
+        }
+        LAST_SHOT.put(player.getUUID(), player.tickCount);
+        ServerLevel level = player.serverLevel();
+        RevolverBullet bullet = new RevolverBullet(ModEntities.REVOLVER_BULLET.get(), level);
+        bullet.setOwner(player);
+        // la balle part du canon et file vers le point visé au centre de l'écran
+        Vec3 muzzle = muzzle(player);
+        Vec3 dir = aimPoint(player, BULLET_AIM_RANGE).subtract(muzzle);
+        if (dir.lengthSqr() < MIN_AIM_DISTANCE * MIN_AIM_DISTANCE) {
+            dir = player.getLookAngle(); // cible collée au joueur : tout droit
+        }
+        bullet.setPos(muzzle.x, muzzle.y, muzzle.z);
+        bullet.shoot(dir.x, dir.y, dir.z, BULLET_SPEED, 0F);
+        level.addFreshEntity(bullet);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.FIREWORK_ROCKET_BLAST, SoundSource.PLAYERS, 0.8F, 1.6F);
+    }
+
+    /** Clic droit relâché après la charge : laser qui traverse les ennemis, arrêté par les blocs. */
+    public static void onChargedShot(ServerPlayer player) {
+        if (weapon(player) != REVOLVER || !ready(LAST_LASER, player, LASER_COOLDOWN_TICKS)) {
+            return;
+        }
+        LAST_LASER.put(player.getUUID(), player.tickCount);
+        LAST_SHOT.put(player.getUUID(), player.tickCount);
+        ServerLevel level = player.serverLevel();
+        Vec3 from = player.getEyePosition();
+        Vec3 to = from.add(player.getLookAngle().scale(LASER_RANGE));
+        HitResult block = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        if (block.getType() != HitResult.Type.MISS) {
+            to = block.getLocation();
+        }
+
+        AABB area = new AABB(from, to).inflate(1.0);
+        for (Entity entity : level.getEntities(player, area,
+                e -> e instanceof LivingEntity && e.isAlive() && e.isPickable() && !e.isSpectator())) {
+            if (entity.getBoundingBox().inflate(0.3).clip(from, to).isPresent()) {
+                entity.hurt(level.damageSources().indirectMagic(player, player), LASER_DAMAGE);
+                level.sendParticles(ParticleTypes.CRIT, entity.getX(), entity.getY(0.5), entity.getZ(),
+                        10, 0.2, 0.3, 0.2, 0.3);
+            }
+        }
+        level.sendParticles(ParticleTypes.ELECTRIC_SPARK, to.x, to.y, to.z, 15, 0.1, 0.1, 0.1, 0.3);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.TRIDENT_THUNDER.value(), SoundSource.PLAYERS, 0.5F, 2F);
+        // les dégâts partent des yeux (précis), le rayon visible part du canon
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(player, new LaserBeamPayload(muzzle(player), to));
+    }
+
+    /** Pièces disponibles (rechargées avec le temps). */
+    private static int[] coins(ServerPlayer player) {
+        int[] c = COINS.computeIfAbsent(player.getUUID(), k -> new int[] { MAX_COINS, player.tickCount });
+        if (c[0] >= MAX_COINS || player.tickCount < c[1]) {
+            c[1] = player.tickCount;
+        } else {
+            int gained = (player.tickCount - c[1]) / COIN_RECHARGE_TICKS;
+            if (gained > 0) {
+                c[0] = Math.min(MAX_COINS, c[0] + gained);
+                c[1] += gained * COIN_RECHARGE_TICKS;
+            }
+        }
+        return c;
+    }
+
+    /** Clic droit avec la variante Marksman : lance une pièce en cloche devant soi. */
+    public static void onThrowCoin(ServerPlayer player) {
+        if (weapon(player) != REVOLVER || variant(player) != REVOLVER_MARKSMAN
+                || !ready(LAST_COIN, player, COIN_THROW_COOLDOWN_TICKS)) {
+            return;
+        }
+        int[] c = coins(player);
+        if (c[0] <= 0) {
+            return;
+        }
+        if (c[0] == MAX_COINS) {
+            c[1] = player.tickCount; // la recharge commence au premier lancer
+        }
+        c[0]--;
+        LAST_COIN.put(player.getUUID(), player.tickCount);
+        ServerLevel level = player.serverLevel();
+        Coin coin = new Coin(ModEntities.COIN.get(), level);
+        coin.setOwner(player);
+        Vec3 start = muzzle(player);
+        coin.setPos(start.x, start.y, start.z);
+        Vec3 look = player.getLookAngle();
+        coin.setDeltaMovement(look.scale(COIN_FORWARD_SPEED).add(0, COIN_UP_SPEED, 0)
+                .add(player.getDeltaMovement().multiply(1, 0, 1)));
+        level.addFreshEntity(coin);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.CHAIN_PLACE, SoundSource.PLAYERS, 0.8F, 2F);
+    }
+
+    @SubscribeEvent
+    static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        UUID id = event.getEntity().getUUID();
+        WEAPON.remove(id);
+        VARIANT.remove(id);
+        LAST_SHOT.remove(id);
+        LAST_LASER.remove(id);
+        LAST_COIN.remove(id);
+        COINS.remove(id);
+    }
+
+    /** Un joueur arrive en vue d'un autre : on lui dit quelle arme est sortie. */
+    @SubscribeEvent
+    static void onStartTracking(PlayerEvent.StartTracking event) {
+        if (event.getTarget() instanceof ServerPlayer target && event.getEntity() instanceof ServerPlayer viewer) {
+            int weapon = weapon(target);
+            if (weapon != NONE) {
+                PacketDistributor.sendToPlayer(viewer, new WeaponStatePayload(target.getId(), weapon, variant(target)));
+            }
+        }
+    }
+}

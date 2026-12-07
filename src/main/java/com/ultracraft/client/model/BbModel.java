@@ -76,6 +76,28 @@ public final class BbModel {
         }
     }
 
+    /** Ne garde dans une pose qu'un os et ses enfants (le reste prendra la pose des couches en dessous). */
+    public void retainOnly(String name, Map<Bone, float[]> pose) {
+        Bone bone = name == null ? null : bonesByName.get(name);
+        if (bone == null) {
+            pose.clear();
+            return;
+        }
+        Map<Bone, float[]> kept = new java.util.HashMap<>();
+        keepTree(bone, pose, kept);
+        pose.clear();
+        pose.putAll(kept);
+    }
+
+    private static void keepTree(Bone bone, Map<Bone, float[]> from, Map<Bone, float[]> to) {
+        if (from.containsKey(bone)) {
+            to.put(bone, from.get(bone));
+        }
+        for (Bone child : bone.children) {
+            keepTree(child, from, to);
+        }
+    }
+
     private static void removeTree(Bone bone, Map<Bone, float[]> pose) {
         pose.remove(bone);
         for (Bone child : bone.children) {
@@ -232,6 +254,10 @@ public final class BbModel {
         float[] lookPivot;
         /** Si vrai, cet os ne suit pas la rotation du regard de son parent (ex : le cou sous la tête). */
         boolean ignoreParentLook;
+        /** Os caché (lui et ses enfants ne sont pas dessinés), ex : une arme rangée. */
+        boolean hidden;
+        /** Objet dessiné dans le repère de cet os (ex : une arme tenue en main), null si aucun. */
+        java.util.function.Consumer<PoseStack> attachment;
         /** Rotation issue d'un fondu (remplace {@link #rotation} si non nulle). */
         Quaternionf poseRotation;
         /** Vrai centre de rotation pour les fondus (voir {@link BbModel#findBlendCenter}). */
@@ -270,6 +296,15 @@ public final class BbModel {
             lookPivot = pivotPoint;
         }
 
+        public void setHidden(boolean hidden) {
+            this.hidden = hidden;
+        }
+
+        /** Dessine quelque chose qui suit cet os (null pour retirer). */
+        public void setAttachment(java.util.function.Consumer<PoseStack> attachment) {
+            this.attachment = attachment;
+        }
+
         public void setIgnoreParentLook(boolean ignore) {
             ignoreParentLook = ignore;
         }
@@ -281,6 +316,9 @@ public final class BbModel {
         }
 
         void render(PoseStack poseStack, VertexConsumer consumer, int light, int overlay) {
+            if (hidden) {
+                return;
+            }
             poseStack.pushPose();
             if (extraPitch != 0 && extraPivot != null) {
                 poseStack.translate(extraPivot[0], extraPivot[1], extraPivot[2]);
@@ -321,6 +359,9 @@ public final class BbModel {
                             .setLight(light)
                             .setNormal(pose, quad.normal[0], quad.normal[1], quad.normal[2]);
                 }
+            }
+            if (attachment != null) {
+                attachment.accept(poseStack);
             }
             for (Bone child : children) {
                 if (!(hasLook && child.ignoreParentLook)) {

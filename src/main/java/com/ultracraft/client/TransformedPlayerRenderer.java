@@ -12,6 +12,8 @@ import com.ultracraft.client.model.BbAnimation;
 import com.ultracraft.client.model.BbModel;
 import com.ultracraft.client.model.TransformationModels;
 import com.ultracraft.client.model.TransformationVisuals;
+import com.ultracraft.movement.V1Movement;
+import com.ultracraft.weapon.V1Weapons;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -125,6 +127,8 @@ public final class TransformedPlayerRenderer {
         /** Parry réussi : joué par-dessus le coup. */
         final OneShotState parry = new OneShotState(0.03F, 0F, 0.15F, false);
         final LoopState wallSlide = new LoopState(0.1F, 0.15F);
+        /** Revolver en main : pose de visée tant qu'il est sorti. */
+        final LoopState gun = new LoopState(0.12F, 0.12F);
         /** Glissade au sol : fondu rapide, la glissade démarre instantanément. */
         final LoopState slide = new LoopState(0.08F, 0.12F);
     }
@@ -243,7 +247,7 @@ public final class TransformedPlayerRenderer {
         // glissade murale, glissade au sol, wall jump, dash. La tête n'y est jamais animée : elle suit le regard.
         Overlays overlays = OVERLAYS.computeIfAbsent(player.getId(), k -> new Overlays());
         List<Map<BbModel.Bone, float[]>> overlayPoses = new ArrayList<>();
-        float[] overlayWeights = new float[6];
+        float[] overlayWeights = new float[7];
         float overlayTotal = 0F;
 
         BbAnimation wallSlide = visual.wallSlide(model);
@@ -286,13 +290,25 @@ public final class TransformedPlayerRenderer {
         }
         overlayPoses.add(dashPose);
 
+        // Revolver en main : 1re image de son animation, animation entière à chaque tir
+        boolean gunOut = WeaponClient.weaponOf(player) == V1Weapons.REVOLVER;
+        BbAnimation gun = visual.revolver(model);
+        Map<BbModel.Bone, float[]> gunPose = new HashMap<>();
+        if (gun != null) {
+            overlayWeights[4] = overlays.gun.update(gunOut, ageTicks);
+            if (overlayWeights[4] > 0F) {
+                gunPose(model, visual, gun, player, ageTicks, 1F, gunPose);
+            }
+        }
+        overlayPoses.add(gunPose);
+
         // Coup (poing ou clic gauche) : tout en haut, joué à la vitesse réglée
         BbAnimation attack = visual.attack(model);
         Map<BbModel.Bone, float[]> attackPose = new HashMap<>();
         if (attack != null) {
             float speed = visual.attackSpeed();
-            overlayWeights[4] = overlays.attack.update(attackStartTick(player), ageTicks, attack.length() / speed);
-            if (overlayWeights[4] > 0F) {
+            overlayWeights[5] = overlays.attack.update(attackStartTick(player), ageTicks, attack.length() / speed);
+            if (overlayWeights[5] > 0F) {
                 attack.pose(model, overlays.attack.animTime * speed, visual.headBone(), attackPose);
             }
         }
@@ -302,8 +318,8 @@ public final class TransformedPlayerRenderer {
         BbAnimation parry = visual.parry(model);
         Map<BbModel.Bone, float[]> parryPose = new HashMap<>();
         if (parry != null) {
-            overlayWeights[5] = overlays.parry.update(ParryEffects.parryStartTick(player), ageTicks, parry.length());
-            if (overlayWeights[5] > 0F) {
+            overlayWeights[6] = overlays.parry.update(ParryEffects.parryStartTick(player), ageTicks, parry.length());
+            if (overlayWeights[6] > 0F) {
                 parry.pose(model, overlays.parry.animTime, visual.headBone(), parryPose);
             }
         }
@@ -321,6 +337,20 @@ public final class TransformedPlayerRenderer {
         for (float w : overlayWeights) {
             overlayTotal += w;
         }
+        // Arme en main : le bras qui la tient garde la pose de l'arme pendant les coups
+        if (gunOut) {
+            model.removeFromPose(visual.leftArmBone(), attackPose);
+            model.removeFromPose(visual.leftArmBone(), parryPose);
+        }
+        // Pendant un mouvement (dash, glissade...), seul le bras qui tient l'arme garde la pose de l'arme
+        float movementWeight = overlayWeights[0] + overlayWeights[1] + overlayWeights[2] + overlayWeights[3];
+        if (movementWeight > 0F) {
+            model.retainOnly(visual.leftArmBone(), gunPose);
+        }
+        // Glissade au sol : le bras de l'arme reprend la pose de la glissade (le long du corps),
+        // mais continue de suivre le regard
+        float gunLookWeight = overlayWeights[4];
+        overlayWeights[4] *= 1F - overlayWeights[1];
 
         if (run != null || overlayTotal > 0F) {
             // Fondu idle -> course par quaternions. La tête n'est pas animée par la course : elle suit le regard.
@@ -343,11 +373,12 @@ public final class TransformedPlayerRenderer {
                 // que la vitesse d'animation vanilla, qui diminue lentement après l'arrêt)
                 double moved = Math.sqrt(Mth.square(player.getX() - player.xo) + Mth.square(player.getZ() - player.zo));
                 // Le coup ne coupe pas la course : il se joue sur le haut du corps pendant que les jambes courent
-                float w = state.update(moved > MOVING_THRESHOLD,
-                        overlayTotal - overlayWeights[4] - overlayWeights[5] > 0F,
+                float w = state.update(moved > MOVING_THRESHOLD, movementWeight > 0F,
                         ageSeconds, phase, run.length(), visual.runSpeed());
                 run.pose(model, state.runTime, visual.headBone(), runPose);
                 if (w > 0F) {
+                    // en courant, l'arme ne garde que le bras qui la tient : jambes et autre bras courent
+                    model.retainOnly(visual.leftArmBone(), gunPose);
                     for (Map<BbModel.Bone, float[]> pose : List.of(attackPose, parryPose)) {
                         model.removeFromPose(visual.rightLegBone(), pose);
                         model.removeFromPose(visual.leftLegBone(), pose);
@@ -378,6 +409,13 @@ public final class TransformedPlayerRenderer {
             }
         }
 
+        // Revolver en main : le bras qui le tient suit le regard (haut/bas et côtés), comme la tête
+        BbModel.Bone gunArm = visual.leftArmBone() == null ? null : model.bone(visual.leftArmBone());
+        if (gunArm != null && gunLookWeight > 0F && visual.leftShoulder() != null) {
+            float gw = gunLookWeight;
+            gunArm.setLook(headPitch * gw, (visual.mirrored() ? netHeadYaw : -netHeadYaw) * gw, visual.leftShoulder());
+        }
+
         poseStack.pushPose();
         poseStack.mulPose(Axis.YP.rotationDegrees(-bodyYaw)); // le modèle Blockbench regarde vers +Z
         float scale = visual.scale() / 16F;
@@ -385,8 +423,12 @@ public final class TransformedPlayerRenderer {
         if (visual.mirrored()) {
             poseStack.scale(-1F, 1F, 1F); // gauche et droite inversées
         }
+        showWeapon(model, visual, player);
+        WeaponRenderer.attachToHand(model, player);
         model.render(poseStack, event.getMultiBufferSource().getBuffer(RenderType.entityCutoutNoCull(model.texture())),
                 event.getPackedLight(), LivingEntityRenderer.getOverlayCoords(player, 0F));
+        WeaponRenderer.renderAtHand(player, event.getMultiBufferSource(), event.getPackedLight(),
+                LivingEntityRenderer.getOverlayCoords(player, 0F), false);
         poseStack.popPose();
     }
 
@@ -408,6 +450,58 @@ public final class TransformedPlayerRenderer {
         return start;
     }
 
+    /** Amplitude du tremblement du bras pendant la charge du laser (degrés, charge pleine). */
+    private static final float CHARGE_SHAKE_DEGREES = 1.5F;
+
+    /**
+     * Pose du revolver : 1re image de l'animation (arme en main), ou l'animation entière juste après
+     * un tir. Pendant la charge du laser, le bras qui tient l'arme tremble un peu.
+     */
+    private static void gunPose(BbModel model, TransformationVisuals.Visual visual, BbAnimation gun, Player player,
+                                float ageTicks, float shotScale, Map<BbModel.Bone, float[]> out) {
+        float time = 0F;
+        Integer shot = WeaponClient.shotStartTick(player);
+        if (shot != null) {
+            float elapsed = (ageTicks - shot) / 20F;
+            if (elapsed >= 0F && elapsed < gun.length()) {
+                time = elapsed;
+            }
+        }
+        gun.pose(model, time, visual.headBone(), out);
+        if (time > 0F && shotScale != 1F) {
+            // mouvement de tir atténué : mélange avec la pose de visée (1re image)
+            Map<BbModel.Bone, float[]> aim = new HashMap<>();
+            gun.pose(model, 0F, visual.headBone(), aim);
+            for (Map.Entry<BbModel.Bone, float[]> e : out.entrySet()) {
+                float[] base = aim.get(e.getKey());
+                if (base != null) {
+                    float[] p = e.getValue();
+                    for (int i = 0; i < 6; i++) {
+                        p[i] = base[i] + (p[i] - base[i]) * shotScale;
+                    }
+                }
+            }
+        }
+        float charge = WeaponClient.chargeProgress(player);
+        BbModel.Bone arm = visual.leftArmBone() == null ? null : model.bone(visual.leftArmBone());
+        if (charge > 0F && arm != null) {
+            float[] p = out.computeIfAbsent(arm, k -> new float[6]);
+            double t = net.minecraft.Util.getMillis() / 1000.0;
+            float a = CHARGE_SHAKE_DEGREES * charge;
+            p[0] += a * (float) Math.sin(t * 71.0);
+            p[1] += a * (float) Math.sin(t * 53.0 + 1.3);
+            p[2] += a * (float) Math.sin(t * 89.0 + 2.1);
+        }
+    }
+
+    /** Le revolver du modèle n'est visible que quand il est sorti. */
+    private static void showWeapon(BbModel model, TransformationVisuals.Visual visual, Player player) {
+        BbModel.Bone revolver = visual.revolverBone() == null ? null : model.bone(visual.revolverBone());
+        if (revolver != null) {
+            revolver.setHidden(WeaponClient.weaponOf(player) != V1Weapons.REVOLVER);
+        }
+    }
+
     // ------------------------------------------------------------------ 1re personne : les mains
 
     /** Fondu de l'animation de coup sur le bras en vue 1re personne. */
@@ -417,17 +511,31 @@ public final class TransformedPlayerRenderer {
     private static final float FIRST_PERSON_EYE_ABOVE_HEAD_PIVOT = 1.5F;
     /** Hauteur du bras à l'écran pendant un coup en 1re personne (blocs). */
     private static final float FIRST_PERSON_ARM_UP = 0.18F;
+    /** 1re personne : rotation du bras de l'arme autour de l'épaule pour que le canon pointe droit devant (degrés). */
+    private static final float FIRST_PERSON_GUN_YAW = 28F;
+    /** 1re personne : force du mouvement de l'animation de tir (1 = comme en 3e personne). */
+    private static final float FIRST_PERSON_SHOT_SCALE = 0.5F;
 
     /**
-     * Main principale vide : on dessine nous-mêmes le bras, sans le mouvement de bras vanilla,
-     * pour y jouer l'animation de coup du modèle (sinon les deux mouvements s'additionneraient).
+     * Main principale vide ou arme de V1 sortie : on dessine nous-mêmes les bras du modèle, sans le
+     * mouvement de bras vanilla, pour y jouer les animations de coup et d'arme du modèle.
      */
     @SubscribeEvent
     static void onRenderHand(RenderHandEvent event) {
         Minecraft mc = Minecraft.getInstance();
         AbstractClientPlayer player = mc.player;
-        if (player == null || event.getHand() != InteractionHand.MAIN_HAND || !event.getItemStack().isEmpty()
-                || player.isInvisible()) {
+        if (player == null || player.isInvisible()) {
+            return;
+        }
+        // Arme de V1 sortie : on dessine le bras qui la tient (avec l'arme) à la place des objets en main
+        boolean weaponOut = WeaponClient.selected() != V1Weapons.NONE
+                && V1Movement.isV1(ClientTransformationData.get(player.getId()));
+        if (weaponOut) {
+            event.setCanceled(true);
+            if (event.getHand() != InteractionHand.MAIN_HAND) {
+                return;
+            }
+        } else if (event.getHand() != InteractionHand.MAIN_HAND || !event.getItemStack().isEmpty()) {
             return;
         }
         String id = ClientTransformationData.get(player.getId());
@@ -439,12 +547,18 @@ public final class TransformedPlayerRenderer {
         boolean right = player.getMainArm() == HumanoidArm.RIGHT;
         float ageTicks = player.tickCount + event.getPartialTick();
 
-        // Le bras part de sa pose idle (figée) et se mélange vers l'animation de coup
+        // Les bras partent de leur pose idle (figée) et se mélangent vers l'arme et le coup
         model.resetPose();
         Map<BbModel.Bone, float[]> idlePose = new HashMap<>();
         BbAnimation idle = visual.idle(model);
         if (idle != null) {
             idle.pose(model, 0F, visual.headBone(), idlePose);
+        }
+        Map<BbModel.Bone, float[]> gunPose = new HashMap<>();
+        BbAnimation gun = visual.revolver(model);
+        boolean showGunArm = weaponOut && gun != null;
+        if (showGunArm) {
+            gunPose(model, visual, gun, player, ageTicks, FIRST_PERSON_SHOT_SCALE, gunPose);
         }
         Map<BbModel.Bone, float[]> attackPose = new HashMap<>();
         float w = 0F;
@@ -465,36 +579,63 @@ public final class TransformedPlayerRenderer {
                 parry.pose(model, FIRST_PERSON_PARRY.animTime, visual.headBone(), parryPose);
             }
         }
-        model.blendPoses(idlePose, idlePose, 0F, List.of(attackPose, parryPose), new float[] { w, wParry });
+        String gunArm = visual.leftArmBone();
+        if (showGunArm) {
+            // le bras qui tient l'arme garde la pose de l'arme pendant les coups
+            model.removeFromPose(gunArm, attackPose);
+            model.removeFromPose(gunArm, parryPose);
+        }
+        model.blendPoses(idlePose, idlePose, 0F, List.of(gunPose, attackPose, parryPose),
+                new float[] { showGunArm ? 1F : 0F, w, wParry });
 
-        if (FIRST_PERSON_ATTACK.weight > 0F || FIRST_PERSON_PARRY.weight > 0F) {
-            // Pendant un coup : le bras est dessiné à sa vraie place sur le corps de V1, la caméra
-            // à la place de ses yeux. Un coup de poing vers l'avant arrive alors devant l'écran.
-            String bone = right ? visual.rightArmBone() : visual.leftArmBone();
-            if (bone == null || model.bone(bone) == null) {
-                return;
-            }
-            PoseStack poseStack = event.getPoseStack();
-            poseStack.pushPose();
-            poseStack.translate(0F, FIRST_PERSON_ARM_UP, 0F); // un peu plus haut pour bien voir le coup
-            poseStack.mulPose(Axis.YP.rotationDegrees(180F)); // le modèle regarde vers +Z, la caméra vers -Z
-            float scale = visual.scale() / 16F;
-            poseStack.scale(scale, scale, scale);
-            if (visual.mirrored()) {
-                poseStack.scale(-1F, 1F, 1F); // le bras animé passe de l'autre côté
-            }
-            // Caméra aux yeux de V1 (un peu au-dessus du pivot de la tête), pas à ceux du joueur vanilla
-            float[] eye = visual.headPivot();
-            poseStack.translate(-eye[0], -(eye[1] + FIRST_PERSON_EYE_ABOVE_HEAD_PIVOT), -eye[2]);
-            model.renderBone(bone, poseStack,
-                    event.getMultiBufferSource().getBuffer(RenderType.entityCutoutNoCull(model.texture())),
-                    event.getPackedLight(), OverlayTexture.NO_OVERLAY);
-            poseStack.popPose();
-            event.setCanceled(true);
+        boolean punching = FIRST_PERSON_ATTACK.weight > 0F || FIRST_PERSON_PARRY.weight > 0F;
+        String punchArm = right ? visual.rightArmBone() : visual.leftArmBone();
+        boolean drawPunchArm = punching && punchArm != null && model.bone(punchArm) != null
+                && !(showGunArm && punchArm.equals(gunArm));
+        boolean drawGunArm = showGunArm && gunArm != null && model.bone(gunArm) != null;
+        if (!drawPunchArm && !drawGunArm) {
+            event.setCanceled(true); // main vide hors des coups : rien à l'écran
             return;
         }
 
-        // Hors des coups : main vide, rien à l'écran
+        // Les bras sont dessinés à leur vraie place sur le corps de V1, la caméra à la place de ses
+        // yeux : un coup de poing ou une arme tendue vers l'avant arrive alors devant l'écran.
+        PoseStack poseStack = event.getPoseStack();
+        poseStack.pushPose();
+        poseStack.translate(0F, FIRST_PERSON_ARM_UP, 0F); // un peu plus haut pour bien voir les bras
+        poseStack.mulPose(Axis.YP.rotationDegrees(180F)); // le modèle regarde vers +Z, la caméra vers -Z
+        float scale = visual.scale() / 16F;
+        poseStack.scale(scale, scale, scale);
+        if (visual.mirrored()) {
+            poseStack.scale(-1F, 1F, 1F); // les bras passent de l'autre côté
+        }
+        // Caméra aux yeux de V1 (un peu au-dessus du pivot de la tête), pas à ceux du joueur vanilla
+        float[] eye = visual.headPivot();
+        poseStack.translate(-eye[0], -(eye[1] + FIRST_PERSON_EYE_ABOVE_HEAD_PIVOT), -eye[2]);
+        showWeapon(model, visual, player);
+        MultiBufferSource buffers = event.getMultiBufferSource();
+        if (drawPunchArm) {
+            model.renderBone(punchArm, poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(model.texture())),
+                    event.getPackedLight(), OverlayTexture.NO_OVERLAY);
+        }
+        if (drawGunArm) {
+            WeaponRenderer.attachToHand(model, player);
+            float[] shoulder = visual.leftShoulder();
+            poseStack.pushPose();
+            if (shoulder != null) {
+                // le bras reste droit devant au lieu de partir vers le centre de l'écran
+                poseStack.translate(shoulder[0], shoulder[1], shoulder[2]);
+                poseStack.mulPose(Axis.YP.rotationDegrees(FIRST_PERSON_GUN_YAW));
+                poseStack.translate(-shoulder[0], -shoulder[1], -shoulder[2]);
+            }
+            model.renderBone(gunArm, poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(model.texture())),
+                    event.getPackedLight(), OverlayTexture.NO_OVERLAY);
+            poseStack.popPose();
+        }
+        poseStack.popPose();
+        if (drawGunArm) {
+            WeaponRenderer.renderAtHand(player, buffers, event.getPackedLight(), OverlayTexture.NO_OVERLAY, true);
+        }
         event.setCanceled(true);
     }
 
