@@ -59,6 +59,10 @@ public class RevolverBullet extends Projectile {
                 ? damageSources().mobProjectile(this, living)
                 : damageSources().magic();
         Entity target = result.getEntity();
+        if (target instanceof Rocket rocket) {
+            rocket.explode(); // une balle fait exploser la roquette en vol (ou figée)
+            return;
+        }
         if (target instanceof Coin coin) {
             coin.ricochet(owner != null ? owner : this, V1Weapons.BULLET_DAMAGE); // ricochet vers un ennemi
             return;

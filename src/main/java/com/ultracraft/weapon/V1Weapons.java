@@ -28,6 +28,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -38,8 +39,17 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public final class V1Weapons {
     public static final int NONE = 0;
     public static final int REVOLVER = 1;
+    public static final int ROCKET_LAUNCHER = 2;
     /** Nombre d'armes (aucune comprise), pour la molette. */
-    public static final int COUNT = 2;
+    public static final int COUNT = 3;
+
+    /** Lance-roquette : temps entre deux roquettes (ticks), vitesse (blocs par tick), puissance de l'explosion. */
+    public static final int ROCKET_COOLDOWN_TICKS = 16;
+    private static final float ROCKET_SPEED = 1.1F;
+    public static final float ROCKET_EXPLOSION_POWER = 2.2F;
+    /** Gel des roquettes : jauge max (ticks de gel), et ticks pour regagner un tick de gel. */
+    public static final int FREEZE_MAX_TICKS = 200;
+    public static final int FREEZE_RECHARGE_RATE = 2;
 
     /** Variantes du revolver (touche E pour changer). */
     public static final int REVOLVER_PIERCER = 0;
@@ -84,6 +94,10 @@ public final class V1Weapons {
     private static final Map<UUID, Integer> LAST_LASER = new HashMap<>();
     private static final Map<UUID, Integer> LAST_COIN = new HashMap<>();
     private static final Map<UUID, Integer> LAST_SPIN = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_ROCKET = new HashMap<>();
+    /** Joueurs qui figent leurs roquettes, et leur jauge de gel (en demi-ticks, voir FREEZE_RECHARGE_RATE). */
+    private static final Map<UUID, Boolean> FREEZING = new HashMap<>();
+    private static final Map<UUID, Integer> FREEZE_ENERGY = new HashMap<>();
     /** Pièces disponibles et tick de la dernière recharge. */
     private static final Map<UUID, int[]> COINS = new HashMap<>();
 
@@ -177,8 +191,81 @@ public final class V1Weapons {
         return entity.getEntity().getBoundingBox().clip(from, end).orElse(entity.getEntity().getBoundingBox().getCenter());
     }
 
-    /** Clic gauche, revolver sorti : une balle. */
+    /** Clic gauche avec le lance-roquette : une roquette qui part du canon vers le point visé. */
+    private static void fireRocket(ServerPlayer player) {
+        if (!ready(LAST_ROCKET, player, ROCKET_COOLDOWN_TICKS)) {
+            return;
+        }
+        LAST_ROCKET.put(player.getUUID(), player.tickCount);
+        ServerLevel level = player.serverLevel();
+        Rocket rocket = new Rocket(ModEntities.ROCKET.get(), level);
+        rocket.setOwner(player);
+        Vec3 muzzle = muzzle(player);
+        Vec3 dir = aimPoint(player, BULLET_AIM_RANGE).subtract(muzzle);
+        if (dir.lengthSqr() < MIN_AIM_DISTANCE * MIN_AIM_DISTANCE) {
+            dir = player.getLookAngle();
+        }
+        rocket.setPos(muzzle.x, muzzle.y, muzzle.z);
+        rocket.shoot(dir.x, dir.y, dir.z, ROCKET_SPEED, 0F);
+        level.addFreshEntity(rocket);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.FIRECHARGE_USE, SoundSource.PLAYERS, 0.9F, 0.8F);
+    }
+
+    /** Le joueur fige ses roquettes en l'air ? */
+    public static boolean isFreezing(Entity owner) {
+        return owner instanceof ServerPlayer player && FREEZING.getOrDefault(player.getUUID(), false)
+                && weapon(player) == ROCKET_LAUNCHER;
+    }
+
+    /** Clic droit maintenu / relâché avec le lance-roquette : fige ou libère ses roquettes. */
+    public static void onFreezeRockets(ServerPlayer player, boolean freezing) {
+        if (freezing && (weapon(player) != ROCKET_LAUNCHER || freezeEnergy(player) <= 0)) {
+            return;
+        }
+        boolean was = FREEZING.getOrDefault(player.getUUID(), false);
+        FREEZING.put(player.getUUID(), freezing);
+        if (was != freezing) {
+            player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(),
+                    freezing ? SoundEvents.GLASS_PLACE : SoundEvents.GLASS_BREAK, SoundSource.PLAYERS, 0.5F,
+                    freezing ? 1.6F : 1.8F);
+        }
+    }
+
+    private static int freezeEnergy(ServerPlayer player) {
+        return FREEZE_ENERGY.getOrDefault(player.getUUID(), FREEZE_MAX_TICKS * FREEZE_RECHARGE_RATE);
+    }
+
+    /** Jauge de gel : se vide pendant le gel, se recharge doucement sinon. */
+    @SubscribeEvent
+    static void onPlayerTick(PlayerTickEvent.Post event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        UUID id = player.getUUID();
+        int max = FREEZE_MAX_TICKS * FREEZE_RECHARGE_RATE;
+        int energy = freezeEnergy(player);
+        if (isFreezing(player)) {
+            energy = Math.max(0, energy - FREEZE_RECHARGE_RATE);
+            if (energy == 0) {
+                FREEZING.put(id, false); // jauge vide : les roquettes repartent
+            }
+        } else if (energy < max) {
+            energy++;
+        }
+        if (energy == max) {
+            FREEZE_ENERGY.remove(id);
+        } else {
+            FREEZE_ENERGY.put(id, energy);
+        }
+    }
+
+    /** Clic gauche, arme sortie : une balle (revolver) ou une roquette (lance-roquette). */
     public static void onShoot(ServerPlayer player) {
+        if (weapon(player) == ROCKET_LAUNCHER) {
+            fireRocket(player);
+            return;
+        }
         if (weapon(player) != REVOLVER || !ready(LAST_SHOT, player, SHOOT_COOLDOWN_TICKS)) {
             return;
         }
@@ -373,6 +460,9 @@ public final class V1Weapons {
         LAST_LASER.remove(id);
         LAST_COIN.remove(id);
         LAST_SPIN.remove(id);
+        LAST_ROCKET.remove(id);
+        FREEZING.remove(id);
+        FREEZE_ENERGY.remove(id);
         COINS.remove(id);
     }
 

@@ -43,6 +43,14 @@ public final class ModKeyMappings {
             GLFW.GLFW_KEY_G,
             CATEGORY);
 
+    /** Monter sur la roquette la plus proche / en descendre (B par défaut). */
+    public static final KeyMapping MOUNT_ROCKET = new KeyMapping(
+            "key.ultracraft.mount_rocket",
+            KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_B,
+            CATEGORY);
+
     private ModKeyMappings() {
     }
 }

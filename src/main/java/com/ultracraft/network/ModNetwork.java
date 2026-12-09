@@ -86,6 +86,18 @@ public final class ModNetwork {
                         V1Weapons.onThrowCoin(player);
                     }
                 });
+        registrar.playToServer(MountRocketPayload.TYPE, MountRocketPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        com.ultracraft.weapon.Rocket.toggleMount(player);
+                    }
+                });
+        registrar.playToServer(FreezeRocketsPayload.TYPE, FreezeRocketsPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Weapons.onFreezeRockets(player, payload.freezing());
+                    }
+                });
         registrar.playToServer(SpinShotPayload.TYPE, SpinShotPayload.STREAM_CODEC,
                 (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player) {

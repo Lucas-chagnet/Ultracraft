@@ -244,6 +244,8 @@ public final class BbModel {
         // Pose de l'image courante (en degrés / pixels, espace Blockbench)
         public final float[] rotation = new float[3];
         public final float[] offset = new float[3];
+        /** Échelle animée autour du pivot (1 = taille normale). */
+        public final float[] scale = { 1F, 1F, 1F };
         /** Rotation supplémentaire autour d'un autre point que le pivot (ex : épaule). */
         float extraPitch;
         float[] extraPivot;
@@ -274,6 +276,7 @@ public final class BbModel {
         void reset() {
             System.arraycopy(restRotation, 0, rotation, 0, 3);
             offset[0] = offset[1] = offset[2] = 0;
+            scale[0] = scale[1] = scale[2] = 1F;
             extraPitch = 0;
             extraPivot = null;
             lookPitch = 0;
@@ -316,7 +319,7 @@ public final class BbModel {
         }
 
         void render(PoseStack poseStack, VertexConsumer consumer, int light, int overlay) {
-            if (hidden) {
+            if (hidden && attachment == null) {
                 return;
             }
             poseStack.pushPose();
@@ -348,6 +351,12 @@ public final class BbModel {
             }
             applyOwnTransform(poseStack);
 
+            if (hidden) {
+                // os caché (ex : avant-bras remplacé par une arme) : seulement son point d'accroche
+                attachment.accept(poseStack);
+                poseStack.popPose();
+                return;
+            }
             PoseStack.Pose pose = poseStack.last();
             for (Quad quad : quads) {
                 for (int i = 0; i < 4; i++) {
@@ -381,6 +390,9 @@ public final class BbModel {
                         (float) Math.toRadians(rotation[2]),
                         (float) Math.toRadians(rotation[1]),
                         (float) Math.toRadians(rotation[0])));
+            }
+            if (scale[0] != 1F || scale[1] != 1F || scale[2] != 1F) {
+                poseStack.scale(scale[0], scale[1], scale[2]);
             }
             poseStack.translate(-pivot[0], -pivot[1], -pivot[2]);
         }

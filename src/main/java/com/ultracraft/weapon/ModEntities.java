@@ -34,6 +34,16 @@ public final class ModEntities {
                     .updateInterval(1)
                     .build("coin"));
 
+    /** Roquette du lance-roquette de V1. */
+    public static final Supplier<EntityType<Rocket>> ROCKET = ENTITY_TYPES.register(
+            "rocket",
+            () -> EntityType.Builder.<Rocket>of(Rocket::new, MobCategory.MISC)
+                    .sized(0.4F, 0.4F)
+                    .noSave()
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("rocket"));
+
     private ModEntities() {
     }
 }

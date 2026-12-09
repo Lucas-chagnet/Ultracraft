@@ -291,7 +291,8 @@ public final class TransformedPlayerRenderer {
         overlayPoses.add(dashPose);
 
         // Revolver en main : 1re image de son animation, animation entière à chaque tir
-        boolean gunOut = WeaponClient.weaponOf(player) == V1Weapons.REVOLVER;
+        // arme sortie (revolver ou lance-roquette) : même pose de visée pour l'instant
+        boolean gunOut = WeaponClient.weaponOf(player) != V1Weapons.NONE;
         BbAnimation gun = visual.revolver(model);
         Map<BbModel.Bone, float[]> gunPose = new HashMap<>();
         if (gun != null) {
@@ -535,6 +536,15 @@ public final class TransformedPlayerRenderer {
         BbModel.Bone revolver = visual.revolverBone() == null ? null : model.bone(visual.revolverBone());
         if (revolver != null) {
             revolver.setHidden(WeaponClient.weaponOf(player) != V1Weapons.REVOLVER);
+        }
+        // lance-roquette : il remplace l'avant-bras et la main (seulement si son modèle existe)
+        boolean noForearm = WeaponRenderer.replacesForearm(player)
+                && TransformationModels.weapon("rocketlauncher") != null;
+        for (String name : WeaponRenderer.FOREARM_HIDDEN_BONES) {
+            BbModel.Bone bone = model.bone(name);
+            if (bone != null) {
+                bone.setHidden(noForearm);
+            }
         }
     }
 

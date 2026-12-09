@@ -14,6 +14,8 @@ import com.ultracraft.Ultracraft;
 import com.ultracraft.movement.V1Movement;
 import com.ultracraft.network.ChargedShotPayload;
 import com.ultracraft.network.SelectWeaponPayload;
+import com.ultracraft.network.FreezeRocketsPayload;
+import com.ultracraft.network.MountRocketPayload;
 import com.ultracraft.network.ShootPayload;
 import com.ultracraft.network.SpinShotPayload;
 import com.ultracraft.network.ThrowCoinPayload;
@@ -67,6 +69,10 @@ public final class WeaponClient {
     private static Integer equipTick;
     /** 3e revolver : ticks passés à faire tourner le barillet (clic droit maintenu). */
     private static int spin;
+    /** Lance-roquette : temps avant la prochaine roquette, gel en cours et jauge de gel (comme le serveur). */
+    private static int rocketCooldown;
+    private static boolean freezing;
+    private static int freezeEnergy = V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE;
     /** Avancement du tour en cours du 3e revolver (0 à 1), pour le bruit à chaque tour. */
     private static float spinTurn;
     /** Tick (du joueur local) du dernier lancer de pièce, pour l'animation du pouce. */
@@ -161,7 +167,7 @@ public final class WeaponClient {
         }
         selected = weapon;
         charge = 0;
-        if (weapon == V1Weapons.REVOLVER) {
+        if (weapon != V1Weapons.NONE) {
             markEquip();
         }
         PacketDistributor.sendToServer(new SelectWeaponPayload(weapon, variant));
@@ -175,6 +181,8 @@ public final class WeaponClient {
             selected = V1Weapons.NONE;
             charge = 0;
             shotTick = null;
+            freezing = false;
+            freezeEnergy = V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE;
             coinTick = null;
             spin = 0;
             equipTick = null;
@@ -188,9 +196,17 @@ public final class WeaponClient {
             }
             return;
         }
+        // Touche B : monter sur la roquette la plus proche / en descendre
+        while (ModKeyMappings.MOUNT_ROCKET.consumeClick()) {
+            PacketDistributor.sendToServer(MountRocketPayload.INSTANCE);
+        }
         // Touche 1 : sortir / ranger le revolver (avant que Minecraft ne s'en serve pour la barre d'objets)
         while (mc.options.keyHotbarSlots[0].consumeClick()) {
             select(selected == V1Weapons.REVOLVER ? V1Weapons.NONE : V1Weapons.REVOLVER);
+        }
+        // Touche 2 : sortir / ranger le lance-roquette
+        while (mc.options.keyHotbarSlots[1].consumeClick()) {
+            select(selected == V1Weapons.ROCKET_LAUNCHER ? V1Weapons.NONE : V1Weapons.ROCKET_LAUNCHER);
         }
         // Touche E (inventaire) avec le revolver sorti : change de variante au lieu d'ouvrir l'inventaire
         while (selected == V1Weapons.REVOLVER && mc.options.keyInventory.consumeClick()) {
@@ -203,6 +219,9 @@ public final class WeaponClient {
         }
         if (shootCooldown > 0) {
             shootCooldown--;
+        }
+        if (rocketCooldown > 0) {
+            rocketCooldown--;
         }
         if (laserCooldown > 0) {
             laserCooldown--;
@@ -229,6 +248,19 @@ public final class WeaponClient {
             coinTick = player.tickCount;
         }
         useWasDown = useDown;
+
+        // Lance-roquette : clic droit maintenu = les roquettes restent figées en l'air (jauge limitée)
+        int freezeMax = V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE;
+        boolean wantFreeze = selected == V1Weapons.ROCKET_LAUNCHER && useDown && freezeEnergy > 0;
+        if (wantFreeze != freezing) {
+            freezing = wantFreeze;
+            PacketDistributor.sendToServer(new FreezeRocketsPayload(freezing));
+        }
+        if (freezing) {
+            freezeEnergy = Math.max(0, freezeEnergy - V1Weapons.FREEZE_RECHARGE_RATE);
+        } else if (freezeEnergy < freezeMax) {
+            freezeEnergy++;
+        }
 
         // 3e revolver : clic droit maintenu = le barillet tourne, au relâchement tir qui rebondit
         boolean sharpshooter = selected == V1Weapons.REVOLVER && variant == V1Weapons.REVOLVER_SHARPSHOOTER;
@@ -285,10 +317,18 @@ public final class WeaponClient {
     static void onInteractionKey(InputEvent.InteractionKeyMappingTriggered event) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
-        if (player == null || selected != V1Weapons.REVOLVER || !isV1(player)) {
+        if (player == null || selected == V1Weapons.NONE || !isV1(player)) {
             return;
         }
-        if (event.isAttack()) {
+        if (event.isAttack() && selected == V1Weapons.ROCKET_LAUNCHER) {
+            event.setCanceled(true);
+            event.setSwingHand(false);
+            if (rocketCooldown <= 0) {
+                rocketCooldown = V1Weapons.ROCKET_COOLDOWN_TICKS;
+                PacketDistributor.sendToServer(ShootPayload.INSTANCE);
+                markShot();
+            }
+        } else if (event.isAttack()) {
             event.setCanceled(true);
             event.setSwingHand(false);
             if (shootCooldown <= 0 && charge == 0 && spin == 0) {
@@ -337,6 +377,17 @@ public final class WeaponClient {
                     g.fill(x, cy + size - h, x + size, cy + size, 0xFF806419);
                 }
             }
+            return;
+        }
+        if (selected == V1Weapons.ROCKET_LAUNCHER) {
+            // jauge de gel des roquettes : bleu glace, pleine = gel disponible
+            int width = 30;
+            int x = g.guiWidth() / 2 - width / 2;
+            int y = g.guiHeight() / 2 + 10;
+            float progress = freezeEnergy / (float) (V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE);
+            g.fill(x - 1, y - 1, x + width + 1, y + 3, 0x80000000);
+            int color = freezing ? 0xFFFFFFFF : 0xFF60D0FF;
+            g.fill(x, y, x + Math.round(width * progress), y + 2, color);
             return;
         }
         if (spin > 0) {

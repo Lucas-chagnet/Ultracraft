@@ -13,6 +13,8 @@
   "key.ultracraft.dash": "Dash (V1)",
   "key.ultracraft.slide": "Glissade (V1)",
   "key.ultracraft.punch": "Coup de poing (V1)",
+  "key.ultracraft.mount_rocket": "Monter sur la roquette (V1)",
   "entity.ultracraft.revolver_bullet": "Balle de revolver",
+  "entity.ultracraft.rocket": "Roquette",
   "entity.ultracraft.coin": "Pièce"
 }

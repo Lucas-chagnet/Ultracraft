@@ -23,7 +23,7 @@ public final class TransformationModels extends SimplePreparableReloadListener<M
     /** Modèles des armes (fichiers à part, accrochés à la main). */
     private static final Map<String, BbModel> WEAPONS = new HashMap<>();
     /** Armes à charger depuis weapons/<nom>.bbmodel. */
-    private static final String[] WEAPON_NAMES = { "revolver", "marksman", "slamrevolver", "piece" };
+    private static final String[] WEAPON_NAMES = { "revolver", "marksman", "slamrevolver", "piece", "rocketlauncher", "rocket" };
     private static final String WEAPON_PREFIX = "weapon:";
 
     public static BbModel get(String transformationId) {

@@ -211,6 +211,7 @@ public final class BbModelLoader {
                 }
                 List<BbAnimation.Keyframe> rotation = new ArrayList<>();
                 List<BbAnimation.Keyframe> position = new ArrayList<>();
+                List<BbAnimation.Keyframe> scale = new ArrayList<>();
                 for (JsonElement k : animator.getAsJsonArray("keyframes")) {
                     JsonObject kf = k.getAsJsonObject();
                     String channel = kf.get("channel").getAsString();
@@ -222,11 +223,14 @@ public final class BbModelLoader {
                         rotation.add(keyframe);
                     } else if (channel.equals("position")) {
                         position.add(keyframe);
+                    } else if (channel.equals("scale")) {
+                        scale.add(keyframe);
                     }
                 }
                 rotation.sort(Comparator.comparingDouble(BbAnimation.Keyframe::time));
                 position.sort(Comparator.comparingDouble(BbAnimation.Keyframe::time));
-                tracks.put(animator.get("name").getAsString(), new BbAnimation.BoneTrack(rotation, position));
+                scale.sort(Comparator.comparingDouble(BbAnimation.Keyframe::time));
+                tracks.put(animator.get("name").getAsString(), new BbAnimation.BoneTrack(rotation, position, scale));
             }
         }
         return new BbAnimation(length, loop, tracks);

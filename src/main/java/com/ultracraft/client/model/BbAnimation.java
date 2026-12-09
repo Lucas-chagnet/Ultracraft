@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Animation Blockbench (rotation / position par os, interpolation linéaire ou palier).
+ * Animation Blockbench (rotation / position / échelle par os, interpolation linéaire ou palier).
  * Les valeurs sont gardées telles que dans Blockbench ; la conversion de repère
  * (X et Y inversés pour la rotation, X inversé pour la position) se fait à l'application.
  */
@@ -13,7 +13,7 @@ public record BbAnimation(float length, boolean loop, Map<String, BoneTrack> tra
     public record Keyframe(float time, float x, float y, float z, boolean step) {
     }
 
-    public record BoneTrack(List<Keyframe> rotation, List<Keyframe> position) {
+    public record BoneTrack(List<Keyframe> rotation, List<Keyframe> position, List<Keyframe> scale) {
     }
 
     /**
@@ -52,6 +52,12 @@ public record BbAnimation(float length, boolean loop, Map<String, BoneTrack> tra
                 bone.offset[0] -= value[0] * weight;
                 bone.offset[1] += value[1] * weight;
                 bone.offset[2] += value[2] * weight;
+            }
+            if (sample(track.scale(), t, value)) {
+                // échelle autour du pivot de l'os (1 = taille normale)
+                for (int i = 0; i < 3; i++) {
+                    bone.scale[i] *= 1F + (value[i] - 1F) * weight;
+                }
             }
         }
     }

@@ -22,6 +22,8 @@
   "key.ultracraft.dash": "Dash (V1)",
   "key.ultracraft.slide": "Slide (V1)",
   "key.ultracraft.punch": "Punch (V1)",
+  "key.ultracraft.mount_rocket": "Ride rocket (V1)",
   "entity.ultracraft.revolver_bullet": "Revolver Bullet",
+  "entity.ultracraft.rocket": "Rocket",
   "entity.ultracraft.coin": "Coin"
 }

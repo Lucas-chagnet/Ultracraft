@@ -29,6 +29,7 @@ public final class TransformationClientEvents {
         event.register(ModKeyMappings.DASH);
         event.register(ModKeyMappings.SLIDE);
         event.register(ModKeyMappings.PUNCH);
+        event.register(ModKeyMappings.MOUNT_ROCKET);
     }
 
     /** Chargement des modèles .bbmodel des transformations. */
