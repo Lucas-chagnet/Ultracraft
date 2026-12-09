@@ -42,7 +42,28 @@ public final class BbModelLoader {
         ResourceLocation texture = fallbackTex;
         JsonArray textures = json.has("textures") ? json.getAsJsonArray("textures") : new JsonArray();
         if (!textures.isEmpty()) {
-            JsonObject tex = textures.get(0).getAsJsonObject();
+            // la texture utilisée par le plus de faces (un fichier peut en garder d'anciennes inutilisées)
+            Map<Integer, Integer> uses = new HashMap<>();
+            if (json.has("elements")) {
+                for (JsonElement el : json.getAsJsonArray("elements")) {
+                    JsonObject faces = el.getAsJsonObject().getAsJsonObject("faces");
+                    if (faces == null) {
+                        continue;
+                    }
+                    for (Map.Entry<String, JsonElement> face : faces.entrySet()) {
+                        JsonObject f = face.getValue().getAsJsonObject();
+                        if (f.has("texture") && f.get("texture").isJsonPrimitive()
+                                && f.get("texture").getAsJsonPrimitive().isNumber()) {
+                            uses.merge(f.get("texture").getAsInt(), 1, Integer::sum);
+                        }
+                    }
+                }
+            }
+            int index = uses.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(0);
+            if (index < 0 || index >= textures.size()) {
+                index = 0;
+            }
+            JsonObject tex = textures.get(index).getAsJsonObject();
             if (tex.has("uv_width")) {
                 texW = tex.get("uv_width").getAsFloat();
                 texH = tex.get("uv_height").getAsFloat();

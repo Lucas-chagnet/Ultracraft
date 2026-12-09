@@ -302,14 +302,13 @@ public final class TransformedPlayerRenderer {
         }
         overlayPoses.add(gunPose);
 
-        // Coup (poing ou clic gauche) : tout en haut, joué à la vitesse réglée
-        BbAnimation attack = visual.attack(model);
+        // Coup (poing ou clic gauche) ou lancer de pièce : tout en haut, joué à la vitesse réglée
+        Strike strike = strike(model, visual, player);
         Map<BbModel.Bone, float[]> attackPose = new HashMap<>();
-        if (attack != null) {
-            float speed = visual.attackSpeed();
-            overlayWeights[5] = overlays.attack.update(attackStartTick(player), ageTicks, attack.length() / speed);
+        if (strike != null) {
+            overlayWeights[5] = overlays.attack.update(strike.start(), ageTicks, strike.anim().length() / strike.speed());
             if (overlayWeights[5] > 0F) {
-                attack.pose(model, overlays.attack.animTime * speed, visual.headBone(), attackPose);
+                strike.anim().pose(model, overlays.attack.animTime * strike.speed(), visual.headBone(), attackPose);
             }
         }
         overlayPoses.add(attackPose);
@@ -432,6 +431,27 @@ public final class TransformedPlayerRenderer {
         poseStack.popPose();
     }
 
+    /** Mouvement du bras libre à jouer : animation, tick de début et vitesse. */
+    private record Strike(BbAnimation anim, Integer start, float speed) {
+    }
+
+    /** Vitesse de l'animation du lancer de pièce (1 = vitesse du fichier). */
+    private static final float COIN_THROW_SPEED = 1.5F;
+    /** En 1re personne, le bras qui lance la pièce est remonté de ça (pixels du modèle). */
+    private static final float FIRST_PERSON_COIN_UP = 2.5F;
+
+    /** Le plus récent entre le coup de poing et le lancer de pièce (le pouce), ou null. */
+    private static Strike strike(BbModel model, TransformationVisuals.Visual visual, Player player) {
+        BbAnimation attack = visual.attack(model);
+        Integer attackStart = attackStartTick(player);
+        BbAnimation coin = visual.coinThrow(model);
+        Integer coinStart = WeaponClient.coinStartTick(player);
+        if (coin != null && coinStart != null && (attack == null || attackStart == null || coinStart >= attackStart)) {
+            return new Strike(coin, coinStart, COIN_THROW_SPEED);
+        }
+        return attack == null ? null : new Strike(attack, attackStart, visual.attackSpeed());
+    }
+
     /** Secondes depuis le début du dernier coup, ou -1 si aucun. */
     /** Tick du début du dernier coup (bras qui part : coup de poing ou clic gauche), ou null. */
     private static Integer attackStartTick(Player player) {
@@ -461,6 +481,22 @@ public final class TransformedPlayerRenderer {
                                 float ageTicks, float shotScale, Map<BbModel.Bone, float[]> out) {
         float time = 0F;
         Integer shot = WeaponClient.shotStartTick(player);
+        // Prise en main (sortie ou changement de variante) : animation dédiée tant qu'elle n'est pas finie
+        BbAnimation equip = visual.equip(model);
+        Integer equipStart = WeaponClient.equipStartTick(player);
+        if (equip != null && equipStart != null && (shot == null || equipStart >= shot)) {
+            float elapsed = (ageTicks - equipStart) / 20F;
+            if (elapsed >= 0F && elapsed < equip.length()) {
+                equip.pose(model, elapsed, visual.headBone(), out);
+                return;
+            }
+        }
+        // 3e revolver qui tourne sur le doigt : pose dédiée tant que le clic droit est maintenu
+        BbAnimation turn = visual.turn(model);
+        if (turn != null && WeaponClient.spinProgress(player) > 0F) {
+            turn.pose(model, 0F, visual.headBone(), out);
+            return;
+        }
         if (shot != null) {
             float elapsed = (ageTicks - shot) / 20F;
             if (elapsed >= 0F && elapsed < gun.length()) {
@@ -562,12 +598,11 @@ public final class TransformedPlayerRenderer {
         }
         Map<BbModel.Bone, float[]> attackPose = new HashMap<>();
         float w = 0F;
-        BbAnimation attack = visual.attack(model);
-        if (attack != null) {
-            float speed = visual.attackSpeed();
-            w = FIRST_PERSON_ATTACK.update(attackStartTick(player), ageTicks, attack.length() / speed);
+        Strike strike = strike(model, visual, player);
+        if (strike != null) {
+            w = FIRST_PERSON_ATTACK.update(strike.start(), ageTicks, strike.anim().length() / strike.speed());
             if (w > 0F) {
-                attack.pose(model, FIRST_PERSON_ATTACK.animTime * speed, visual.headBone(), attackPose);
+                strike.anim().pose(model, FIRST_PERSON_ATTACK.animTime * strike.speed(), visual.headBone(), attackPose);
             }
         }
         Map<BbModel.Bone, float[]> parryPose = new HashMap<>();
@@ -615,8 +650,15 @@ public final class TransformedPlayerRenderer {
         showWeapon(model, visual, player);
         MultiBufferSource buffers = event.getMultiBufferSource();
         if (drawPunchArm) {
+            // lancer de pièce : le bras un peu plus haut pour bien voir le pouce
+            boolean coinThrow = strike != null && strike.anim() == visual.coinThrow(model);
+            poseStack.pushPose();
+            if (coinThrow) {
+                poseStack.translate(0F, FIRST_PERSON_COIN_UP, 0F);
+            }
             model.renderBone(punchArm, poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(model.texture())),
                     event.getPackedLight(), OverlayTexture.NO_OVERLAY);
+            poseStack.popPose();
         }
         if (drawGunArm) {
             WeaponRenderer.attachToHand(model, player);

@@ -7,6 +7,7 @@ import java.util.UUID;
 import com.ultracraft.Ultracraft;
 import com.ultracraft.movement.V1Movement;
 import com.ultracraft.network.ParryPayload;
+import com.ultracraft.weapon.Coin;
 import com.ultracraft.transformation.ModAttachments;
 
 import net.minecraft.core.particles.ParticleTypes;
@@ -89,8 +90,19 @@ public final class V1Punch {
     private static boolean parry(ServerPlayer player, ServerLevel level, Vec3 eye, Vec3 look) {
         AABB area = new AABB(eye, eye).inflate(PARRY_RANGE);
         boolean any = false;
+        // Pièces du Marksman (même les siennes) : renvoyées devant, ricochet plus puissant
+        boolean coins = false;
+        for (Coin coin : level.getEntitiesOfClass(Coin.class, area, Coin::canBeParried)) {
+            Vec3 to = coin.position().subtract(eye);
+            double distance = to.length();
+            if (distance > PARRY_RANGE || (distance > 0.5 && to.normalize().dot(look) < 0.3)) {
+                continue;
+            }
+            coin.parry(look);
+            coins = true;
+        }
         for (Projectile projectile : level.getEntitiesOfClass(Projectile.class, area,
-                p -> p.isAlive() && p.getOwner() != player && p.getDeltaMovement().lengthSqr() > 0.01)) {
+                p -> p.isAlive() && !(p instanceof Coin) && p.getOwner() != player && p.getDeltaMovement().lengthSqr() > 0.01)) {
             Vec3 to = projectile.position().subtract(eye);
             double distance = to.length();
             if (distance > PARRY_RANGE || (distance > 0.5 && to.normalize().dot(look) < 0.3)) {
@@ -109,6 +121,11 @@ public final class V1Punch {
             level.sendParticles(ParticleTypes.CRIT, projectile.getX(), projectile.getY(), projectile.getZ(),
                     12, 0.2, 0.2, 0.2, 0.4);
             any = true;
+        }
+        if (coins && !any) {
+            // parry d'une pièce : effets du parry, sans soin
+            PacketDistributor.sendToPlayersTrackingEntityAndSelf(player, new ParryPayload(player.getId()));
+            return true;
         }
         if (any) {
             player.heal(PARRY_HEAL);

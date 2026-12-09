@@ -19,6 +19,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.EntityHitResult;
@@ -43,7 +44,18 @@ public final class V1Weapons {
     /** Variantes du revolver (touche E pour changer). */
     public static final int REVOLVER_PIERCER = 0;
     public static final int REVOLVER_MARKSMAN = 1;
-    public static final int REVOLVER_VARIANTS = 2;
+    public static final int REVOLVER_SHARPSHOOTER = 2;
+    public static final int REVOLVER_VARIANTS = 3;
+
+    /** 3e revolver : temps pour faire tourner le barillet à fond, et minimum pour tirer (ticks). */
+    public static final int SPIN_TICKS = 30;
+    public static final int SPIN_MIN_TICKS = 6;
+    /** Rebonds sur les murs à pleine charge (au moins un dès le minimum). */
+    public static final int SPIN_MAX_BOUNCES = 4;
+    /** Temps entre deux tirs qui rebondissent (ticks). */
+    public static final int SPIN_COOLDOWN_TICKS = 20;
+    private static final double SPIN_RANGE = 48;
+    private static final float SPIN_DAMAGE = 8F;
 
     /** Marksman : nombre max de pièces, temps pour en récupérer une (ticks), temps entre deux lancers. */
     public static final int MAX_COINS = 4;
@@ -71,6 +83,7 @@ public final class V1Weapons {
     private static final Map<UUID, Integer> LAST_SHOT = new HashMap<>();
     private static final Map<UUID, Integer> LAST_LASER = new HashMap<>();
     private static final Map<UUID, Integer> LAST_COIN = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_SPIN = new HashMap<>();
     /** Pièces disponibles et tick de la dernière recharge. */
     private static final Map<UUID, int[]> COINS = new HashMap<>();
 
@@ -117,17 +130,32 @@ public final class V1Weapons {
     /** En dessous de cette distance au canon (blocs), la balle part tout droit. */
     private static final double MIN_AIM_DISTANCE = 1.5;
 
+    /** Pouce de la main libre, d'où partent les pièces : devant, à gauche (négatif = gauche), en dessous. */
+    private static final double THUMB_FORWARD = 0.6;
+    private static final double THUMB_RIGHT = -0.35;
+    private static final double THUMB_DOWN = 0.25;
+
     /** Bout du canon du revolver (dans les yeux si un mur est entre les yeux et le canon). */
     static Vec3 muzzle(ServerPlayer player) {
+        return fromEyes(player, MUZZLE_FORWARD, MUZZLE_RIGHT, MUZZLE_DOWN);
+    }
+
+    /** Pouce de la main libre (dans les yeux si un mur est entre les deux). */
+    static Vec3 thumb(ServerPlayer player) {
+        return fromEyes(player, THUMB_FORWARD, THUMB_RIGHT, THUMB_DOWN);
+    }
+
+    /** Point devant les yeux, décalé dans le repère du regard (ramené aux yeux si un mur est entre les deux). */
+    private static Vec3 fromEyes(ServerPlayer player, double forward, double side, double down) {
         Vec3 eye = player.getEyePosition();
         Vec3 look = player.getLookAngle();
         Vec3 right = look.cross(new Vec3(0, 1, 0));
         right = right.lengthSqr() < 1e-6 ? new Vec3(1, 0, 0) : right.normalize();
         Vec3 up = right.cross(look).normalize();
-        Vec3 muzzle = eye.add(look.scale(MUZZLE_FORWARD)).add(right.scale(MUZZLE_RIGHT)).subtract(up.scale(MUZZLE_DOWN));
-        HitResult wall = player.level().clip(new ClipContext(eye, muzzle, ClipContext.Block.COLLIDER,
+        Vec3 point = eye.add(look.scale(forward)).add(right.scale(side)).subtract(up.scale(down));
+        HitResult wall = player.level().clip(new ClipContext(eye, point, ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE, player));
-        return wall.getType() == HitResult.Type.MISS ? muzzle : eye;
+        return wall.getType() == HitResult.Type.MISS ? point : eye;
     }
 
     /** Point visé au centre de l'écran : premier bloc ou ennemi devant les yeux, sinon au bout de la portée. */
@@ -186,6 +214,11 @@ public final class V1Weapons {
             to = block.getLocation();
         }
 
+        // une pièce sur le trajet renvoie le laser (ricochet)
+        Coin coin = coinOnPath(level, from, to);
+        if (coin != null) {
+            to = coin.position();
+        }
         AABB area = new AABB(from, to).inflate(1.0);
         for (Entity entity : level.getEntities(player, area,
                 e -> e instanceof LivingEntity && e.isAlive() && e.isPickable() && !e.isSpectator())) {
@@ -200,6 +233,92 @@ public final class V1Weapons {
                 SoundEvents.TRIDENT_THUNDER.value(), SoundSource.PLAYERS, 0.5F, 2F);
         // les dégâts partent des yeux (précis), le rayon visible part du canon
         PacketDistributor.sendToPlayersTrackingEntityAndSelf(player, new LaserBeamPayload(muzzle(player), to));
+        if (coin != null) {
+            coin.ricochet(player, LASER_DAMAGE);
+        }
+    }
+
+    /** Nombre de rebonds pour une charge donnée (ticks de barillet). */
+    public static int spinBounces(int charge) {
+        float progress = Math.min(1F, charge / (float) SPIN_TICKS);
+        return Math.max(1, Math.round(progress * SPIN_MAX_BOUNCES));
+    }
+
+    /**
+     * Clic droit relâché avec le 3e revolver : tir instantané qui traverse les ennemis et rebondit sur
+     * les murs (plus le barillet a tourné, plus il rebondit).
+     */
+    public static void onSpinShot(ServerPlayer player, int charge) {
+        if (weapon(player) != REVOLVER || variant(player) != REVOLVER_SHARPSHOOTER || charge < SPIN_MIN_TICKS
+                || !ready(LAST_SPIN, player, SPIN_COOLDOWN_TICKS)) {
+            return;
+        }
+        LAST_SPIN.put(player.getUUID(), player.tickCount);
+        LAST_SHOT.put(player.getUUID(), player.tickCount);
+        ServerLevel level = player.serverLevel();
+        int bounces = spinBounces(Math.min(charge, SPIN_TICKS));
+        Vec3 pos = player.getEyePosition();
+        Vec3 dir = player.getLookAngle();
+        Vec3 beamFrom = muzzle(player); // le rayon visible part du canon, les dégâts des yeux
+        for (int segment = 0; segment <= bounces; segment++) {
+            Vec3 end = pos.add(dir.scale(SPIN_RANGE));
+            BlockHitResult block = level.clip(new ClipContext(pos, end, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, player));
+            boolean wall = block.getType() != HitResult.Type.MISS;
+            Vec3 to = wall ? block.getLocation() : end;
+            // une pièce sur le trajet renvoie le tir (ricochet), qui s'arrête là
+            Coin coin = coinOnPath(level, pos, to);
+            if (coin != null) {
+                to = coin.position();
+                wall = false;
+            }
+            final Vec3 a = pos, b = to;
+            for (Entity entity : level.getEntities(player, new AABB(a, b).inflate(1.0),
+                    e -> e instanceof LivingEntity && e.isAlive() && e.isPickable() && !e.isSpectator())) {
+                if (entity.getBoundingBox().inflate(0.3).clip(a, b).isPresent()) {
+                    entity.invulnerableTime = 0; // chaque rebond peut retoucher
+                    entity.hurt(level.damageSources().indirectMagic(player, player), SPIN_DAMAGE);
+                    level.sendParticles(ParticleTypes.CRIT, entity.getX(), entity.getY(0.5), entity.getZ(),
+                            10, 0.2, 0.3, 0.2, 0.3);
+                }
+            }
+            PacketDistributor.sendToPlayersNear(level, null, to.x, to.y, to.z, 128, new LaserBeamPayload(beamFrom, to));
+            if (coin != null) {
+                coin.ricochet(player, SPIN_DAMAGE);
+                break;
+            }
+            if (!wall) {
+                break;
+            }
+            // rebond : la direction est renvoyée par la face du bloc touchée
+            Vec3 n = Vec3.atLowerCornerOf(block.getDirection().getNormal());
+            dir = dir.subtract(n.scale(2 * dir.dot(n))).normalize();
+            pos = to.add(n.scale(0.02));
+            beamFrom = pos;
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, to.x, to.y, to.z, 12, 0.1, 0.1, 0.1, 0.3);
+            if (segment < bounces) {
+                level.playSound(null, to.x, to.y, to.z, SoundEvents.ANVIL_PLACE, SoundSource.PLAYERS, 0.4F, 2F);
+            }
+        }
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.TRIDENT_THUNDER.value(), SoundSource.PLAYERS, 0.5F, 1.6F);
+    }
+
+    /** Pièce la plus proche touchée par un rayon entre deux points, ou null. */
+    private static Coin coinOnPath(ServerLevel level, Vec3 from, Vec3 to) {
+        Coin best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Coin coin : level.getEntitiesOfClass(Coin.class, new AABB(from, to).inflate(1.0), Coin::canBeParried)) {
+            var hit = coin.getBoundingBox().inflate(coin.getPickRadius()).clip(from, to);
+            if (hit.isPresent()) {
+                double d = hit.get().distanceToSqr(from);
+                if (d < bestDistance) {
+                    bestDistance = d;
+                    best = coin;
+                }
+            }
+        }
+        return best;
     }
 
     /** Pièces disponibles (rechargées avec le temps). */
@@ -235,7 +354,7 @@ public final class V1Weapons {
         ServerLevel level = player.serverLevel();
         Coin coin = new Coin(ModEntities.COIN.get(), level);
         coin.setOwner(player);
-        Vec3 start = muzzle(player);
+        Vec3 start = thumb(player); // la pièce part du pouce
         coin.setPos(start.x, start.y, start.z);
         Vec3 look = player.getLookAngle();
         coin.setDeltaMovement(look.scale(COIN_FORWARD_SPEED).add(0, COIN_UP_SPEED, 0)
@@ -253,6 +372,7 @@ public final class V1Weapons {
         LAST_SHOT.remove(id);
         LAST_LASER.remove(id);
         LAST_COIN.remove(id);
+        LAST_SPIN.remove(id);
         COINS.remove(id);
     }
 

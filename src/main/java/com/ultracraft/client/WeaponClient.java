@@ -15,6 +15,7 @@ import com.ultracraft.movement.V1Movement;
 import com.ultracraft.network.ChargedShotPayload;
 import com.ultracraft.network.SelectWeaponPayload;
 import com.ultracraft.network.ShootPayload;
+import com.ultracraft.network.SpinShotPayload;
 import com.ultracraft.network.ThrowCoinPayload;
 import com.ultracraft.weapon.V1Weapons;
 
@@ -62,6 +63,14 @@ public final class WeaponClient {
     private static final List<Laser> LASERS = new ArrayList<>();
     /** Tick (du joueur local) du dernier tir, pour l'animation de tir. */
     private static Integer shotTick;
+    /** Tick du début de la dernière prise en main du revolver (joueur local). */
+    private static Integer equipTick;
+    /** 3e revolver : ticks passés à faire tourner le barillet (clic droit maintenu). */
+    private static int spin;
+    /** Avancement du tour en cours du 3e revolver (0 à 1), pour le bruit à chaque tour. */
+    private static float spinTurn;
+    /** Tick (du joueur local) du dernier lancer de pièce, pour l'animation du pouce. */
+    private static Integer coinTick;
 
     private record Laser(Vec3 from, Vec3 to, long startMs) {
     }
@@ -107,6 +116,34 @@ public final class WeaponClient {
         return Math.min(1F, charge / (float) V1Weapons.CHARGE_TICKS);
     }
 
+    /** Tick du début de la dernière prise en main du revolver (joueur local), ou null. */
+    public static Integer equipStartTick(Player player) {
+        Minecraft mc = Minecraft.getInstance();
+        return player == mc.player ? equipTick : null;
+    }
+
+    /** Barillet du 3e revolver en train de tourner : de 0 à 1 (joueur local seulement). */
+    public static float spinProgress(Player player) {
+        Minecraft mc = Minecraft.getInstance();
+        if (player != mc.player || spin <= 0) {
+            return 0F;
+        }
+        return Math.min(1F, spin / (float) V1Weapons.SPIN_TICKS);
+    }
+
+    /** Tick du début du dernier lancer de pièce du joueur (seulement le joueur local), ou null. */
+    public static Integer coinStartTick(Player player) {
+        Minecraft mc = Minecraft.getInstance();
+        return player == mc.player ? coinTick : null;
+    }
+
+    private static void markEquip() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null) {
+            equipTick = player.tickCount;
+        }
+    }
+
     private static void markShot() {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player != null) {
@@ -124,6 +161,9 @@ public final class WeaponClient {
         }
         selected = weapon;
         charge = 0;
+        if (weapon == V1Weapons.REVOLVER) {
+            markEquip();
+        }
         PacketDistributor.sendToServer(new SelectWeaponPayload(weapon, variant));
     }
 
@@ -135,6 +175,9 @@ public final class WeaponClient {
             selected = V1Weapons.NONE;
             charge = 0;
             shotTick = null;
+            coinTick = null;
+            spin = 0;
+            equipTick = null;
             REMOTE_WEAPON.clear();
             REMOTE_VARIANT.clear();
             return;
@@ -153,6 +196,8 @@ public final class WeaponClient {
         while (selected == V1Weapons.REVOLVER && mc.options.keyInventory.consumeClick()) {
             variant = (variant + 1) % V1Weapons.REVOLVER_VARIANTS;
             charge = 0;
+            spin = 0;
+            markEquip();
             PacketDistributor.sendToServer(new SelectWeaponPayload(selected, variant));
             player.playSound(SoundEvents.ARMOR_EQUIP_IRON.value(), 0.6F, 1.4F);
         }
@@ -181,11 +226,42 @@ public final class WeaponClient {
             coins--;
             coinCooldown = V1Weapons.COIN_THROW_COOLDOWN_TICKS;
             PacketDistributor.sendToServer(ThrowCoinPayload.INSTANCE);
+            coinTick = player.tickCount;
         }
         useWasDown = useDown;
 
+        // 3e revolver : clic droit maintenu = le barillet tourne, au relâchement tir qui rebondit
+        boolean sharpshooter = selected == V1Weapons.REVOLVER && variant == V1Weapons.REVOLVER_SHARPSHOOTER;
+        if (sharpshooter && useDown) {
+            if (spin > 0) {
+                // un petit « whoosh » à chaque tour, de plus en plus aigu et rapproché
+                float p = Math.min(1F, spin / (float) V1Weapons.SPIN_TICKS);
+                spinTurn += WeaponRenderer.spinSpeed(p) / 20F;
+                if (spinTurn >= 1F) {
+                    spinTurn -= (float) Math.floor(spinTurn);
+                    player.playSound(SoundEvents.PLAYER_ATTACK_SWEEP, 0.12F, 1.4F + 0.6F * p);
+                }
+            }
+            if (laserCooldown <= 0 && spin < V1Weapons.SPIN_TICKS) {
+                spin++;
+                // un petit clic à chaque rebond gagné
+                if (V1Weapons.spinBounces(spin) != V1Weapons.spinBounces(spin - 1) || spin == V1Weapons.SPIN_MIN_TICKS) {
+                    player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.3F, 1.2F + 0.2F * V1Weapons.spinBounces(spin));
+                }
+            }
+        } else if (spin > 0) {
+            if (spin >= V1Weapons.SPIN_MIN_TICKS) {
+                PacketDistributor.sendToServer(new SpinShotPayload(spin));
+                markShot();
+                laserCooldown = V1Weapons.SPIN_COOLDOWN_TICKS;
+                shootCooldown = V1Weapons.SHOOT_COOLDOWN_TICKS;
+            }
+            spin = 0;
+            spinTurn = 0F;
+        }
+
         // Clic droit maintenu (revolver normal) : charge du laser, tir au relâchement si la charge est pleine
-        boolean holding = selected == V1Weapons.REVOLVER && !marksman && useDown;
+        boolean holding = selected == V1Weapons.REVOLVER && !marksman && !sharpshooter && useDown;
         if (holding) {
             if (laserCooldown <= 0) {
                 charge++;
@@ -215,7 +291,7 @@ public final class WeaponClient {
         if (event.isAttack()) {
             event.setCanceled(true);
             event.setSwingHand(false);
-            if (shootCooldown <= 0 && charge == 0) {
+            if (shootCooldown <= 0 && charge == 0 && spin == 0) {
                 shootCooldown = V1Weapons.SHOOT_COOLDOWN_TICKS;
                 PacketDistributor.sendToServer(ShootPayload.INSTANCE);
                 markShot();
@@ -260,6 +336,21 @@ public final class WeaponClient {
                     int h = Math.round(size * coinRecharge / (float) V1Weapons.COIN_RECHARGE_TICKS);
                     g.fill(x, cy + size - h, x + size, cy + size, 0xFF806419);
                 }
+            }
+            return;
+        }
+        if (spin > 0) {
+            // barillet : barre orange, un trait par rebond
+            int width = 30;
+            int x = g.guiWidth() / 2 - width / 2;
+            int y = g.guiHeight() / 2 + 10;
+            float progress = Math.min(1F, spin / (float) V1Weapons.SPIN_TICKS);
+            g.fill(x - 1, y - 1, x + width + 1, y + 3, 0x80000000);
+            int color = spin < V1Weapons.SPIN_MIN_TICKS ? 0xFF805020 : 0xFFFF9020;
+            g.fill(x, y, x + Math.round(width * progress), y + 2, color);
+            for (int i = 1; i < V1Weapons.SPIN_MAX_BOUNCES; i++) {
+                int tx = x + Math.round(width * (i - 0.5F) / V1Weapons.SPIN_MAX_BOUNCES);
+                g.fill(tx, y - 1, tx + 1, y + 3, 0xC0FFFFFF);
             }
             return;
         }

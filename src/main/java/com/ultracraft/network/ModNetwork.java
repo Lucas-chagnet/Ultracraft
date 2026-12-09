@@ -86,6 +86,12 @@ public final class ModNetwork {
                         V1Weapons.onThrowCoin(player);
                     }
                 });
+        registrar.playToServer(SpinShotPayload.TYPE, SpinShotPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Weapons.onSpinShot(player, payload.charge());
+                    }
+                });
         registrar.playToServer(ChargedShotPayload.TYPE, ChargedShotPayload.STREAM_CODEC,
                 (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player) {

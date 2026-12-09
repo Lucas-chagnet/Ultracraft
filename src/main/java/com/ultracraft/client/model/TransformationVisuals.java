@@ -35,6 +35,9 @@ public final class TransformationVisuals {
      * @param revolverBone        os du revolver, caché quand le revolver est rangé
      * @param parryAnimations     noms possibles de l'animation de parry (jouée quand un projectile est renvoyé)
      * @param revolverAnimations  noms possibles de l'animation du revolver (1re image = arme en main, jouée à chaque tir)
+     * @param equipAnimations     noms possibles de l'animation de prise en main du revolver (sortie ou changement de variante)
+     * @param turnAnimations      noms possibles de la pose quand le 3e revolver tourne sur le doigt
+     * @param coinAnimations      noms possibles de l'animation du lancer de pièce (pouce)
      * @param mirrored            modèle dessiné en miroir (gauche et droite inversées, animations comprises)
      */
     public record Visual(float scale,
@@ -58,11 +61,29 @@ public final class TransformationVisuals {
                          boolean mirrored,
                          List<String> parryAnimations,
                          String revolverBone,
-                         List<String> revolverAnimations) {
+                         List<String> revolverAnimations,
+                         List<String> equipAnimations,
+                         List<String> turnAnimations,
+                         List<String> coinAnimations) {
 
         /** Animation du revolver : sa 1re image est la pose arme en main, jouée en entier à chaque tir. */
         public BbAnimation revolver(BbModel model) {
             return find(model, revolverAnimations);
+        }
+
+        /** Animation de prise en main du revolver, jouée à la sortie et au changement de variante. */
+        public BbAnimation equip(BbModel model) {
+            return find(model, equipAnimations);
+        }
+
+        /** Pose pendant que le 3e revolver tourne sur le doigt. */
+        public BbAnimation turn(BbModel model) {
+            return find(model, turnAnimations);
+        }
+
+        /** Lancer de pièce avec le pouce (Marksman). */
+        public BbAnimation coinThrow(BbModel model) {
+            return find(model, coinAnimations);
         }
 
         public BbAnimation idle(BbModel model) {
@@ -133,7 +154,10 @@ public final class TransformationVisuals {
                 true,
                 List.of("parry"),
                 "revolver",
-                List.of("revolver")));
+                List.of("revolver"),
+                List.of("GetRevolver", "getrevolver", "get_revolver", "equip"),
+                List.of("revolverturn", "turn"),
+                List.of("strikePiece", "strikepiece", "coin")));
     }
 
     private TransformationVisuals() {

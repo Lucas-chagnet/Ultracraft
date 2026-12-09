@@ -2,10 +2,12 @@ package com.ultracraft.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import com.ultracraft.client.model.BbAnimation;
 import com.ultracraft.client.model.BbModel;
 import com.ultracraft.client.model.TransformationModels;
 import com.ultracraft.weapon.V1Weapons;
 
+import net.minecraft.Util;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.entity.player.Player;
@@ -21,6 +23,11 @@ public final class WeaponRenderer {
     private static final float[] HAND_POINT = { 9.6F, 10.9F, -1.7F };
     /** Point de la crosse dans le fichier de l'arme (pixels du fichier de l'arme). */
     private static final float[] GRIP_POINT = { -1.0F, 5.0F, 0F };
+    /** Pendant que le 3e revolver tourne : il est accroché au bout de l'index de V1 (os et point, pixels de V1). */
+    private static final String FINGER_BONE = "doigh5";
+    private static final float[] FINGER_POINT = { 10.4F, 11.0F, -1.44F };
+    /** Point de l'arme posé sur le doigt : le centre de sa rotation (os "bone" du fichier de l'arme). */
+    private static final float[] SPIN_PIVOT = { -0.49451F, 5.09541F, 0.01158F };
     /**
      * Rotation de l'arme autour de son canon dans la main (degrés). Le canon suit l'axe X de la main ;
      * à 90°, le dessus de l'arme suit l'axe Z de la main (le haut dans l'animation « revolver »).
@@ -36,7 +43,10 @@ public final class WeaponRenderer {
     /** Fichier de l'arme selon l'arme et sa variante (weapons/<nom>.bbmodel). */
     private static String modelName(int weapon, int variant) {
         if (weapon == V1Weapons.REVOLVER) {
-            return variant == V1Weapons.REVOLVER_MARKSMAN ? "marksman" : "revolver";
+            if (variant == V1Weapons.REVOLVER_MARKSMAN) {
+                return "marksman";
+            }
+            return variant == V1Weapons.REVOLVER_SHARPSHOOTER ? "slamrevolver" : "revolver";
         }
         return null;
     }
@@ -45,6 +55,43 @@ public final class WeaponRenderer {
     private static BbModel weaponModel(Player player) {
         String name = modelName(WeaponClient.weaponOf(player), WeaponClient.variantOf(player));
         return name == null ? null : TransformationModels.weapon(name);
+    }
+
+    /** Animation du barillet du 3e revolver, et sa vitesse (tours d'animation par seconde) à pleine charge. */
+    private static final String SPIN_ANIMATION = "rotate";
+    static final float SPIN_MAX_SPEED = 7F;
+    /** Inclinaison de l'arme sur le côté pendant que le barillet tourne (degrés). */
+    private static final float SPIN_TILT_DEGREES = 0F;
+    private static float spinTime;
+    private static long lastSpinMs = -1;
+
+    /** Tours d'animation par seconde selon la charge : accélère de plus en plus (courbe au carré). */
+    static float spinSpeed(float progress) {
+        return 0.5F + progress * progress * (SPIN_MAX_SPEED - 0.5F);
+    }
+
+    /** Le 3e revolver tourne sur le doigt (clic droit maintenu). */
+    private static boolean onFinger(Player player) {
+        return WeaponClient.spinProgress(player) > 0F;
+    }
+
+    /** Le barillet tourne de plus en plus vite pendant la charge du 3e revolver. */
+    private static void animateSpin(Player player, BbModel weapon) {
+        BbAnimation anim = weapon.animation(SPIN_ANIMATION);
+        float progress = WeaponClient.spinProgress(player);
+        long now = Util.getMillis();
+        if (anim == null || progress <= 0F) {
+            spinTime = 0F;
+            lastSpinMs = -1;
+            return;
+        }
+        if (lastSpinMs >= 0) {
+            float dt = Math.min(0.1F, (now - lastSpinMs) / 1000F);
+            // accélère de plus en plus (courbe au carré) jusqu'à la pleine charge
+            spinTime = (spinTime + dt * spinSpeed(progress)) % anim.length();
+        }
+        lastSpinMs = now;
+        anim.apply(weapon, spinTime, 1F);
     }
 
     /** Repère de la main relevé pendant le dessin du corps (null si aucune arme à dessiner). */
@@ -58,14 +105,21 @@ public final class WeaponRenderer {
     public static void attachToHand(BbModel body, Player player) {
         handPose = null;
         BbModel.Bone hand = body.bone(HAND_BONE);
-        if (hand == null) {
-            return;
+        BbModel.Bone finger = body.bone(FINGER_BONE);
+        if (hand != null) {
+            hand.setAttachment(null);
+        }
+        if (finger != null) {
+            finger.setAttachment(null);
         }
         if (weaponModel(player) == null) {
-            hand.setAttachment(null);
             return;
         }
-        hand.setAttachment(poseStack -> handPose = poseStack.last().copy());
+        // en train de tourner : sur le doigt, sinon dans la main
+        BbModel.Bone holder = onFinger(player) && finger != null ? finger : hand;
+        if (holder != null) {
+            holder.setAttachment(poseStack -> handPose = poseStack.last().copy());
+        }
     }
 
     /** 3e personne, après avoir dessiné le corps : dessine l'arme dans la main. */
@@ -80,12 +134,18 @@ public final class WeaponRenderer {
         PoseStack poseStack = new PoseStack();
         poseStack.last().pose().set(pose.pose());
         poseStack.last().normal().set(pose.normal());
-        poseStack.translate(HAND_POINT[0], HAND_POINT[1], HAND_POINT[2]);
-        poseStack.mulPose(Axis.XP.rotationDegrees(GRIP_ROLL_DEGREES));
+        boolean finger = onFinger(player);
+        float[] at = finger ? FINGER_POINT : HAND_POINT;
+        float[] grip = finger ? SPIN_PIVOT : GRIP_POINT;
+        poseStack.translate(at[0], at[1], at[2]);
+        // 3e revolver en train de tourner : l'arme penche sur le côté (vite, dès le début de la charge)
+        float tilt = SPIN_TILT_DEGREES * Math.min(1F, WeaponClient.spinProgress(player) * 5F);
+        poseStack.mulPose(Axis.XP.rotationDegrees(GRIP_ROLL_DEGREES + tilt));
         float scale = firstPerson ? GUN_SCALE_FIRST_PERSON : GUN_SCALE;
         poseStack.scale(scale, scale, scale);
-        poseStack.translate(-GRIP_POINT[0], -GRIP_POINT[1], -GRIP_POINT[2]);
+        poseStack.translate(-grip[0], -grip[1], -grip[2]);
         weapon.resetPose();
+        animateSpin(player, weapon);
         weapon.render(poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(weapon.texture())), light, overlay);
     }
 }

@@ -38,7 +38,16 @@ public class Coin extends ThrowableItemProjectile {
     private static final float ENEMY_MULTIPLIER = 2F;
     private static final float CHAIN_MULTIPLIER = 1.5F;
 
+    /** Multiplicateur de dégâts gagné en parant la pièce. */
+    public static final float PARRY_MULTIPLIER = 2F;
+    /** Vitesse de la pièce renvoyée par un parry (blocs par tick). */
+    private static final double PARRY_SPEED = 0.9;
+    /** Le parry relance un peu la pièce vers le haut, pour qu'elle reste en l'air. */
+    private static final double PARRY_LIFT = 0.25;
+
     private boolean hit;
+    /** Puissance du ricochet de cette pièce (augmente à chaque parry). */
+    private float power = 1F;
 
     public Coin(EntityType<? extends Coin> type, Level level) {
         super(type, level);
@@ -57,8 +66,13 @@ public class Coin extends ThrowableItemProjectile {
     @Override
     public void tick() {
         super.tick();
-        if (!level().isClientSide && tickCount > LIFETIME) {
-            discard();
+        if (!level().isClientSide) {
+            if (tickCount > LIFETIME) {
+                discard();
+            } else if (power > 1F && level() instanceof ServerLevel level) {
+                // pièce renforcée par un parry : traînée d'étincelles
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK, getX(), getY(), getZ(), 2, 0.05, 0.05, 0.05, 0.02);
+            }
         }
     }
 
@@ -87,6 +101,26 @@ public class Coin extends ThrowableItemProjectile {
         }
     }
 
+    /** Peut encore être parée (en vol, pas encore touchée). */
+    public boolean canBeParried() {
+        return isAlive() && !hit;
+    }
+
+    /**
+     * Parée par un coup de poing : la pièce repart dans la direction du regard et son ricochet devient
+     * plus puissant (cumulable).
+     */
+    public void parry(Vec3 look) {
+        power *= PARRY_MULTIPLIER;
+        tickCount = 0; // relance sa durée de vie
+        setDeltaMovement(look.scale(PARRY_SPEED).add(0, PARRY_LIFT, 0));
+        hasImpulse = true;
+        if (level() instanceof ServerLevel level) {
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, getX(), getY(), getZ(), 16, 0.15, 0.15, 0.15, 0.3);
+            level.playSound(null, getX(), getY(), getZ(), SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.5F, 2F);
+        }
+    }
+
     /**
      * Touchée par une balle : ricochet vers la pièce la plus proche (si une autre est en vol), sinon vers
      * l'ennemi le plus proche visible.
@@ -101,6 +135,7 @@ public class Coin extends ThrowableItemProjectile {
         while (current != null) {
             current.hit = true;
             used.add(current);
+            dmg *= current.power; // bonus des pièces parées
             Vec3 from = current.position();
             level.playSound(null, from.x, from.y, from.z, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS,
                     1F, 1.6F + 0.1F * used.size());

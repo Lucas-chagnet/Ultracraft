@@ -69,9 +69,8 @@ public class RevolverBulletRenderer extends EntityRenderer<RevolverBullet> {
         @SubscribeEvent
         static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(ModEntities.REVOLVER_BULLET.get(), RevolverBulletRenderer::new);
-            // pièce du Marksman : une pépite d'or lumineuse
-            event.registerEntityRenderer(ModEntities.COIN.get(),
-                    context -> new net.minecraft.client.renderer.entity.ThrownItemRenderer<>(context, 0.8F, true));
+            // pièce du Marksman : son modèle Blockbench
+            event.registerEntityRenderer(ModEntities.COIN.get(), CoinRenderer::new);
         }
     }
 }
