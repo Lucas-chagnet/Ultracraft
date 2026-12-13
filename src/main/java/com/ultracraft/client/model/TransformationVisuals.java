@@ -38,6 +38,7 @@ public final class TransformationVisuals {
      * @param equipAnimations     noms possibles de l'animation de prise en main du revolver (sortie ou changement de variante)
      * @param turnAnimations      noms possibles de la pose quand le 3e revolver tourne sur le doigt
      * @param coinAnimations      noms possibles de l'animation du lancer de pièce (pouce)
+     * @param rideAnimations      noms possibles de la pose quand V1 est monté sur une roquette
      * @param mirrored            modèle dessiné en miroir (gauche et droite inversées, animations comprises)
      */
     public record Visual(float scale,
@@ -64,7 +65,13 @@ public final class TransformationVisuals {
                          List<String> revolverAnimations,
                          List<String> equipAnimations,
                          List<String> turnAnimations,
-                         List<String> coinAnimations) {
+                         List<String> coinAnimations,
+                         List<String> rideAnimations) {
+
+        /** Pose de V1 monté sur une roquette. */
+        public BbAnimation ride(BbModel model) {
+            return find(model, rideAnimations);
+        }
 
         /** Animation du revolver : sa 1re image est la pose arme en main, jouée en entier à chaque tir. */
         public BbAnimation revolver(BbModel model) {
@@ -157,7 +164,8 @@ public final class TransformationVisuals {
                 List.of("revolver"),
                 List.of("GetRevolver", "getrevolver", "get_revolver", "equip"),
                 List.of("revolverturn", "turn"),
-                List.of("strikePiece", "strikepiece", "coin")));
+                List.of("strikePiece", "strikepiece", "coin"),
+                List.of("rocket ride", "rocketride", "rocket_ride", "ride")));
     }
 
     private TransformationVisuals() {

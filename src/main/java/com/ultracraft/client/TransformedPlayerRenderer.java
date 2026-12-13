@@ -13,7 +13,11 @@ import com.ultracraft.client.model.BbModel;
 import com.ultracraft.client.model.TransformationModels;
 import com.ultracraft.client.model.TransformationVisuals;
 import com.ultracraft.movement.V1Movement;
+import com.ultracraft.weapon.Rocket;
 import com.ultracraft.weapon.V1Weapons;
+
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -25,6 +29,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -114,6 +119,8 @@ public final class TransformedPlayerRenderer {
     }
     /** Couches d'animation jouées par-dessus idle/course pour chaque joueur (dash, wall jump, glissade murale). */
     private static final Map<Integer, Overlays> OVERLAYS = new HashMap<>();
+    /** Sur une roquette, V1 est descendu de ça (blocs) sous le dessus de la roquette. */
+    private static final float RIDE_DROP = 0.2F;
     /** Pendant la glissade, angle max (degrés) de la tête par rapport au corps. */
     private static final float SLIDE_HEAD_LIMIT = 75F;
 
@@ -233,6 +240,18 @@ public final class TransformedPlayerRenderer {
         float netHeadYaw = Mth.wrapDegrees(headYaw - bodyYaw);
         float headPitch = Mth.lerp(partialTick, player.xRotO, player.getXRot());
 
+        // Monté sur une roquette : V1 suit son orientation (sur le dos si elle l'est) et le regard
+        // est mesuré par rapport à elle
+        Rocket rocket = player.getVehicle() instanceof Rocket r ? r : null;
+        Quaternionf rideOrientation = rocket == null ? null : rocket.renderOrientation(partialTick);
+        if (rideOrientation != null) {
+            Vec3 look = player.getViewVector(partialTick);
+            Vector3f local = new Quaternionf(rideOrientation).conjugate()
+                    .transform(new Vector3f((float) look.x, (float) look.y, (float) look.z));
+            netHeadYaw = (float) Math.toDegrees(Math.atan2(-local.x, local.z));
+            headPitch = (float) -Math.toDegrees(Math.asin(Mth.clamp(local.y, -1F, 1F)));
+        }
+
         float limbSpeed = Math.min(1F, player.walkAnimation.speed(partialTick));
         float ageTicks = player.tickCount + partialTick;
         float ageSeconds = ageTicks / 20F;
@@ -349,10 +368,18 @@ public final class TransformedPlayerRenderer {
         }
         // Glissade au sol : le bras de l'arme reprend la pose de la glissade (le long du corps),
         // mais continue de suivre le regard
-        float gunLookWeight = overlayWeights[4];
+        BbAnimation ride = rocket == null ? null : visual.ride(model);
+        // sur la roquette, le bras de l'arme suit toujours la caméra (même sans arme sortie)
+        float gunLookWeight = ride != null ? 1F : overlayWeights[4];
         overlayWeights[4] *= 1F - overlayWeights[1];
 
-        if (run != null || overlayTotal > 0F) {
+        if (ride != null) {
+            // Sur la roquette : pose de ride, seul le bras qui tient l'arme garde la pose (et l'anim) de l'arme
+            Map<BbModel.Bone, float[]> ridePose = new HashMap<>();
+            ride.pose(model, ageSeconds, null, ridePose); // la tête garde la pose de ride
+            model.retainOnly(visual.leftArmBone(), gunPose);
+            model.blendPoses(ridePose, ridePose, 0F, overlayPoses, overlayWeights);
+        } else if (run != null || overlayTotal > 0F) {
             // Fondu idle -> course par quaternions. La tête n'est pas animée par la course : elle suit le regard.
             Map<BbModel.Bone, float[]> idlePose = new HashMap<>();
             Map<BbModel.Bone, float[]> runPose = new HashMap<>();
@@ -396,8 +423,8 @@ public final class TransformedPlayerRenderer {
             idle.apply(model, ageSeconds * visual.idleSpeed(), 1F);
         }
 
-        // La tête suit le regard ; certains os enfants (le cou) restent fixes
-        BbModel.Bone head = visual.headBone() == null ? null : model.bone(visual.headBone());
+        // La tête suit le regard (sauf sur la roquette) ; certains os enfants (le cou) restent fixes
+        BbModel.Bone head = visual.headBone() == null || ride != null ? null : model.bone(visual.headBone());
         if (head != null) {
             // en miroir, tourner la tête d'un côté demande la rotation inverse
             head.setLook(headPitch, visual.mirrored() ? netHeadYaw : -netHeadYaw, visual.headPivot());
@@ -417,7 +444,16 @@ public final class TransformedPlayerRenderer {
         }
 
         poseStack.pushPose();
-        poseStack.mulPose(Axis.YP.rotationDegrees(-bodyYaw)); // le modèle Blockbench regarde vers +Z
+        if (rideOrientation != null) {
+            // autour du centre de la roquette, pieds sur son dessus
+            Vec3 offset = rocket.getPosition(partialTick).subtract(player.getPosition(partialTick));
+            float half = rocket.getBbHeight() / 2F;
+            poseStack.translate(offset.x, offset.y + half, offset.z);
+            poseStack.mulPose(rideOrientation); // le modèle Blockbench regarde vers +Z, comme la roquette
+            poseStack.translate(0F, half - RIDE_DROP, 0F);
+        } else {
+            poseStack.mulPose(Axis.YP.rotationDegrees(-bodyYaw)); // le modèle Blockbench regarde vers +Z
+        }
         float scale = visual.scale() / 16F;
         poseStack.scale(scale, scale, scale);
         if (visual.mirrored()) {

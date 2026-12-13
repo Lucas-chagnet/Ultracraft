@@ -45,7 +45,7 @@ public final class V1Weapons {
 
     /** Lance-roquette : temps entre deux roquettes (ticks), vitesse (blocs par tick), puissance de l'explosion. */
     public static final int ROCKET_COOLDOWN_TICKS = 16;
-    private static final float ROCKET_SPEED = 1.1F;
+    static final float ROCKET_SPEED = 1.1F;
     public static final float ROCKET_EXPLOSION_POWER = 2.2F;
     /** Gel des roquettes : jauge max (ticks de gel), et ticks pour regagner un tick de gel. */
     public static final int FREEZE_MAX_TICKS = 200;

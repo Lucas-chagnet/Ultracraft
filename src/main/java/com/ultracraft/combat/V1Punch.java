@@ -101,8 +101,19 @@ public final class V1Punch {
             coin.parry(look);
             coins = true;
         }
+        // Roquettes (même les siennes et les figées) : renvoyées où l'on vise, plus rapides et plus puissantes
+        for (com.ultracraft.weapon.Rocket rocket : level.getEntitiesOfClass(com.ultracraft.weapon.Rocket.class, area,
+                r -> r.canBeParriedBy(player))) {
+            Vec3 to = rocket.position().subtract(eye);
+            double distance = to.length();
+            if (distance > PARRY_RANGE || (distance > 0.5 && to.normalize().dot(look) < 0.3)) {
+                continue;
+            }
+            rocket.parry(player, look);
+            coins = true; // effets du parry, sans soin (c'est sa propre arme)
+        }
         for (Projectile projectile : level.getEntitiesOfClass(Projectile.class, area,
-                p -> p.isAlive() && !(p instanceof Coin) && p.getOwner() != player && p.getDeltaMovement().lengthSqr() > 0.01)) {
+                p -> p.isAlive() && !(p instanceof Coin) && !(p instanceof com.ultracraft.weapon.Rocket) && p.getOwner() != player && p.getDeltaMovement().lengthSqr() > 0.01)) {
             Vec3 to = projectile.position().subtract(eye);
             double distance = to.length();
             if (distance > PARRY_RANGE || (distance > 0.5 && to.normalize().dot(look) < 0.3)) {

@@ -20,13 +20,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 /**
- * Roquette : modèle weapons/rocket.bbmodel (pointe vers +Z) tourné dans le sens du vol. Tant que ce
+ * Roquette : modèle weapons/rocket.bbmodel (pointe vers -X dans le fichier) tourné dans le sens du vol. Tant que ce
  * fichier n'existe pas, une fusée de feu d'artifice la remplace.
  */
 public class RocketRenderer extends EntityRenderer<Rocket> {
     private static final String MODEL = "rocket";
-    /** Taille par rapport au fichier (1 = taille du fichier). */
-    private static final float SIZE = 1F;
+    /** Taille par rapport au fichier (1 = taille du fichier) : le missile est fait à l'échelle du lance-roquette. */
+    private static final float SIZE = 5F;
+    /** Centre du missile dans son fichier (pixels), mis sur le centre de l'entité. */
+    private static final float[] CENTER = { -2.875F, 5.6F, 0.175F };
     private static final ResourceLocation NO_TEXTURE =
             ResourceLocation.withDefaultNamespace("textures/misc/white.png");
     private static final ItemStack FALLBACK = new ItemStack(Items.FIREWORK_ROCKET);
@@ -40,15 +42,14 @@ public class RocketRenderer extends EntityRenderer<Rocket> {
                        int packedLight) {
         poseStack.pushPose();
         poseStack.translate(0F, rocket.getBbHeight() / 2F, 0F);
-        // dans le sens du vol (gardé tel quel quand elle est figée)
-        float yRot = Mth.lerp(partialTick, rocket.yRotO, rocket.getYRot());
-        float xRot = Mth.lerp(partialTick, rocket.xRotO, rocket.getXRot());
-        poseStack.mulPose(Axis.YP.rotationDegrees(yRot));
-        poseStack.mulPose(Axis.XP.rotationDegrees(-xRot));
+        // dans le sens du vol, dessus compris (gardé tel quel quand elle est figée)
+        poseStack.mulPose(rocket.renderOrientation(partialTick));
         BbModel model = TransformationModels.weapon(MODEL);
         if (model != null) {
             float scale = SIZE / 16F;
+            poseStack.mulPose(Axis.YP.rotationDegrees(90F)); // pointe (-X du fichier) vers l'avant (+Z)
             poseStack.scale(scale, scale, scale);
+            poseStack.translate(-CENTER[0], -CENTER[1], -CENTER[2]);
             model.resetPose();
             model.render(poseStack, buffers.getBuffer(RenderType.entityCutoutNoCull(model.texture())),
                     LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
