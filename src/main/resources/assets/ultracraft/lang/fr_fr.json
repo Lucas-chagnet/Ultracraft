@@ -16,5 +16,7 @@
   "key.ultracraft.mount_rocket": "Monter sur la roquette (V1)",
   "entity.ultracraft.revolver_bullet": "Balle de revolver",
   "entity.ultracraft.rocket": "Roquette",
+  "entity.ultracraft.cannonball": "Boulet de canon",
+  "entity.ultracraft.gasoline": "Essence",
   "entity.ultracraft.coin": "Pièce"
 }

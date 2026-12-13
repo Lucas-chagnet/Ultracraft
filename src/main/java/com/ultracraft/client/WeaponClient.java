@@ -12,6 +12,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.ultracraft.Ultracraft;
 import com.ultracraft.movement.V1Movement;
+import com.ultracraft.network.CannonballPayload;
 import com.ultracraft.network.ChargedShotPayload;
 import com.ultracraft.network.SelectWeaponPayload;
 import com.ultracraft.network.FreezeRocketsPayload;
@@ -51,6 +52,11 @@ public final class WeaponClient {
     private static int selected = V1Weapons.NONE;
     /** Variante du revolver choisie (gardée quand on range l'arme). */
     private static int variant = V1Weapons.REVOLVER_PIERCER;
+    /** Variante du lance-roquette choisie (bleu, vert ou rouge). */
+    private static int rocketVariant = V1Weapons.ROCKET_FREEZEFRAME;
+    /** Lance-roquette vert : charge du boulet (clic droit maintenu) et temps avant le suivant. */
+    private static int cannonCharge;
+    private static int cannonCooldown;
     private static int shootCooldown;
     private static int laserCooldown;
     /** Ticks de charge du laser (clic droit maintenu), 0 si pas en train de charger. */
@@ -72,6 +78,8 @@ public final class WeaponClient {
     /** Lance-roquette : temps avant la prochaine roquette, gel en cours et jauge de gel (comme le serveur). */
     private static int rocketCooldown;
     private static boolean freezing;
+    /** Jauge vidée pendant que le clic droit était maintenu : rien jusqu'à ce qu'on le relâche. */
+    private static boolean altLocked;
     private static int freezeEnergy = V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE;
     /** Avancement du tour en cours du 3e revolver (0 à 1), pour le bruit à chaque tour. */
     private static float spinTurn;
@@ -102,7 +110,7 @@ public final class WeaponClient {
     public static int variantOf(Player player) {
         Minecraft mc = Minecraft.getInstance();
         if (player == mc.player) {
-            return variant;
+            return currentVariant();
         }
         return REMOTE_VARIANT.getOrDefault(player.getId(), V1Weapons.REVOLVER_PIERCER);
     }
@@ -143,6 +151,11 @@ public final class WeaponClient {
         return player == mc.player ? coinTick : null;
     }
 
+    /** Variante de l'arme sortie. */
+    private static int currentVariant() {
+        return selected == V1Weapons.ROCKET_LAUNCHER ? rocketVariant : variant;
+    }
+
     private static void markEquip() {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player != null) {
@@ -167,10 +180,11 @@ public final class WeaponClient {
         }
         selected = weapon;
         charge = 0;
+        cannonCharge = 0;
         if (weapon != V1Weapons.NONE) {
             markEquip();
         }
-        PacketDistributor.sendToServer(new SelectWeaponPayload(weapon, variant));
+        PacketDistributor.sendToServer(new SelectWeaponPayload(weapon, currentVariant()));
     }
 
     @SubscribeEvent
@@ -185,6 +199,8 @@ public final class WeaponClient {
             freezeEnergy = V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE;
             coinTick = null;
             spin = 0;
+            cannonCharge = 0;
+            cannonCooldown = 0;
             equipTick = null;
             REMOTE_WEAPON.clear();
             REMOTE_VARIANT.clear();
@@ -208,13 +224,19 @@ public final class WeaponClient {
         while (mc.options.keyHotbarSlots[1].consumeClick()) {
             select(selected == V1Weapons.ROCKET_LAUNCHER ? V1Weapons.NONE : V1Weapons.ROCKET_LAUNCHER);
         }
-        // Touche E (inventaire) avec le revolver sorti : change de variante au lieu d'ouvrir l'inventaire
-        while (selected == V1Weapons.REVOLVER && mc.options.keyInventory.consumeClick()) {
-            variant = (variant + 1) % V1Weapons.REVOLVER_VARIANTS;
+        // Touche E (inventaire) avec une arme sortie : change de variante au lieu d'ouvrir l'inventaire
+        while ((selected == V1Weapons.REVOLVER || selected == V1Weapons.ROCKET_LAUNCHER)
+                && mc.options.keyInventory.consumeClick()) {
+            if (selected == V1Weapons.REVOLVER) {
+                variant = (variant + 1) % V1Weapons.REVOLVER_VARIANTS;
+            } else {
+                rocketVariant = (rocketVariant + 1) % V1Weapons.ROCKET_VARIANTS;
+            }
             charge = 0;
             spin = 0;
+            cannonCharge = 0;
             markEquip();
-            PacketDistributor.sendToServer(new SelectWeaponPayload(selected, variant));
+            PacketDistributor.sendToServer(new SelectWeaponPayload(selected, currentVariant()));
             player.playSound(SoundEvents.ARMOR_EQUIP_IRON.value(), 0.6F, 1.4F);
         }
         if (shootCooldown > 0) {
@@ -222,6 +244,9 @@ public final class WeaponClient {
         }
         if (rocketCooldown > 0) {
             rocketCooldown--;
+        }
+        if (cannonCooldown > 0) {
+            cannonCooldown--;
         }
         if (laserCooldown > 0) {
             laserCooldown--;
@@ -249,17 +274,44 @@ public final class WeaponClient {
         }
         useWasDown = useDown;
 
-        // Lance-roquette : clic droit maintenu = les roquettes restent figées en l'air (jauge limitée)
+        // Lance-roquette bleu : clic droit maintenu = les roquettes restent figées en l'air ;
+        // rouge : jet d'essence. Les deux vident la même jauge.
+        boolean rocketOut = selected == V1Weapons.ROCKET_LAUNCHER;
         int freezeMax = V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE;
-        boolean wantFreeze = selected == V1Weapons.ROCKET_LAUNCHER && useDown && freezeEnergy > 0;
+        if (!useDown) {
+            altLocked = false;
+        }
+        boolean canStart = freezing ? freezeEnergy > 0 : freezeEnergy >= V1Weapons.ALT_RESTART_ENERGY;
+        boolean wantFreeze = rocketOut && rocketVariant != V1Weapons.ROCKET_SRS && useDown && !altLocked && canStart;
+        if (freezing && !wantFreeze && useDown && freezeEnergy <= 0) {
+            altLocked = true; // jauge vide : il faut relâcher le clic droit
+        }
         if (wantFreeze != freezing) {
             freezing = wantFreeze;
             PacketDistributor.sendToServer(new FreezeRocketsPayload(freezing));
         }
         if (freezing) {
-            freezeEnergy = Math.max(0, freezeEnergy - V1Weapons.FREEZE_RECHARGE_RATE);
+            int drain = rocketVariant == V1Weapons.ROCKET_FIRESTARTER ? V1Weapons.GAS_DRAIN : V1Weapons.FREEZE_RECHARGE_RATE;
+            freezeEnergy = Math.max(0, freezeEnergy - drain);
         } else if (freezeEnergy < freezeMax) {
             freezeEnergy++;
+        }
+
+        // Lance-roquette vert : clic droit maintenu = charge du boulet, tir au relâchement
+        if (rocketOut && rocketVariant == V1Weapons.ROCKET_SRS && useDown && cannonCooldown <= 0) {
+            if (cannonCharge < V1Weapons.CANNON_CHARGE_TICKS) {
+                cannonCharge++;
+                if (cannonCharge == V1Weapons.CANNON_CHARGE_TICKS) {
+                    player.playSound(SoundEvents.BEACON_ACTIVATE, 0.4F, 1.4F);
+                }
+            }
+        } else if (cannonCharge > 0) {
+            if (cannonCharge >= V1Weapons.CANNON_MIN_CHARGE && rocketOut && rocketVariant == V1Weapons.ROCKET_SRS) {
+                PacketDistributor.sendToServer(new CannonballPayload(cannonCharge));
+                markShot();
+                cannonCooldown = V1Weapons.CANNON_COOLDOWN_TICKS;
+            }
+            cannonCharge = 0;
         }
 
         // 3e revolver : clic droit maintenu = le barillet tourne, au relâchement tir qui rebondit
@@ -380,13 +432,30 @@ public final class WeaponClient {
             return;
         }
         if (selected == V1Weapons.ROCKET_LAUNCHER) {
-            // jauge de gel des roquettes : bleu glace, pleine = gel disponible
             int width = 30;
             int x = g.guiWidth() / 2 - width / 2;
             int y = g.guiHeight() / 2 + 10;
-            float progress = freezeEnergy / (float) (V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE);
+            float progress;
+            int color;
+            if (rocketVariant == V1Weapons.ROCKET_SRS) {
+                // boulet : vert qui se recharge, plus clair pendant la charge, blanc quand elle est pleine
+                if (cannonCooldown > 0) {
+                    progress = 1F - cannonCooldown / (float) V1Weapons.CANNON_COOLDOWN_TICKS;
+                    color = 0xFF2F6B2F;
+                } else if (cannonCharge > 0) {
+                    progress = cannonCharge / (float) V1Weapons.CANNON_CHARGE_TICKS;
+                    color = progress >= 1F ? 0xFFFFFFFF : 0xFF80FF80;
+                } else {
+                    progress = 1F;
+                    color = 0xFF40C040;
+                }
+            } else {
+                // jauge de gel (bleu glace) ou d'essence (orange), pleine = disponible
+                progress = freezeEnergy / (float) (V1Weapons.FREEZE_MAX_TICKS * V1Weapons.FREEZE_RECHARGE_RATE);
+                boolean fire = rocketVariant == V1Weapons.ROCKET_FIRESTARTER;
+                color = fire ? (freezing ? 0xFFFFC040 : 0xFFFF6020) : (freezing ? 0xFFFFFFFF : 0xFF60D0FF);
+            }
             g.fill(x - 1, y - 1, x + width + 1, y + 3, 0x80000000);
-            int color = freezing ? 0xFFFFFFFF : 0xFF60D0FF;
             g.fill(x, y, x + Math.round(width * progress), y + 2, color);
             return;
         }

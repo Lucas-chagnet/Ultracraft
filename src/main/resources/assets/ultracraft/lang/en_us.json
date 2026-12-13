@@ -25,5 +25,7 @@
   "key.ultracraft.mount_rocket": "Ride rocket (V1)",
   "entity.ultracraft.revolver_bullet": "Revolver Bullet",
   "entity.ultracraft.rocket": "Rocket",
+  "entity.ultracraft.cannonball": "Cannonball",
+  "entity.ultracraft.gasoline": "Gasoline",
   "entity.ultracraft.coin": "Coin"
 }

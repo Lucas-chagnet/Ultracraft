@@ -72,6 +72,9 @@ public class RevolverBulletRenderer extends EntityRenderer<RevolverBullet> {
             // pièce du Marksman : son modèle Blockbench
             event.registerEntityRenderer(ModEntities.COIN.get(), CoinRenderer::new);
             event.registerEntityRenderer(ModEntities.ROCKET.get(), RocketRenderer::new);
+            event.registerEntityRenderer(ModEntities.CANNONBALL.get(), CannonballRenderer::new);
+            // essence : seulement ses gouttes (particules)
+            event.registerEntityRenderer(ModEntities.GASOLINE.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         }
     }
 }

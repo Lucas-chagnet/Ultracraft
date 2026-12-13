@@ -51,6 +51,28 @@ public final class V1Weapons {
     public static final int FREEZE_MAX_TICKS = 200;
     public static final int FREEZE_RECHARGE_RATE = 2;
 
+    /** Variantes du lance-roquette (touche E pour changer) : bleu (gel), vert (boulet), rouge (essence). */
+    public static final int ROCKET_FREEZEFRAME = 0;
+    public static final int ROCKET_SRS = 1;
+    public static final int ROCKET_FIRESTARTER = 2;
+    public static final int ROCKET_VARIANTS = 3;
+
+    /** Boulet (vert) : charge min et max (ticks), temps avant le suivant, vitesses (blocs par tick). */
+    public static final int CANNON_MIN_CHARGE = 4;
+    public static final int CANNON_CHARGE_TICKS = 20;
+    public static final int CANNON_COOLDOWN_TICKS = 60;
+    private static final double CANNON_MIN_SPEED = 0.8;
+    public static final double CANNON_MAX_SPEED = 2.2;
+
+    /** Essence (rouge) : la jauge (la même que le gel) se vide de ça par tick de jet, et vitesse du jet. */
+    public static final int GAS_DRAIN = 4;
+    /** Après avoir vidé la jauge, il faut qu'elle remonte à ça avant de pouvoir refiger / rearroser. */
+    public static final int ALT_RESTART_ENERGY = 60;
+    private static final double GAS_SPEED = 1.6;
+    private static final double GAS_SPREAD = 0.07;
+    /** Jets d'essence lancés à chaque tick : un vrai canon à essence. */
+    private static final int GAS_PER_TICK = 4;
+
     /** Variantes du revolver (touche E pour changer). */
     public static final int REVOLVER_PIERCER = 0;
     public static final int REVOLVER_MARKSMAN = 1;
@@ -95,6 +117,7 @@ public final class V1Weapons {
     private static final Map<UUID, Integer> LAST_COIN = new HashMap<>();
     private static final Map<UUID, Integer> LAST_SPIN = new HashMap<>();
     private static final Map<UUID, Integer> LAST_ROCKET = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_CANNON = new HashMap<>();
     /** Joueurs qui figent leurs roquettes, et leur jauge de gel (en demi-ticks, voir FREEZE_RECHARGE_RATE). */
     private static final Map<UUID, Boolean> FREEZING = new HashMap<>();
     private static final Map<UUID, Integer> FREEZE_ENERGY = new HashMap<>();
@@ -119,7 +142,7 @@ public final class V1Weapons {
 
     /** Le client sort ou range une arme, ou change de variante. */
     public static void onSelect(ServerPlayer player, int weapon, int variant) {
-        if (weapon < 0 || weapon >= COUNT || variant < 0 || variant >= REVOLVER_VARIANTS
+        if (weapon < 0 || weapon >= COUNT || variant < 0 || variant >= Math.max(REVOLVER_VARIANTS, ROCKET_VARIANTS)
                 || (!canUse(player) && weapon != NONE)) {
             return;
         }
@@ -215,17 +238,69 @@ public final class V1Weapons {
     /** Le joueur fige ses roquettes en l'air ? */
     public static boolean isFreezing(Entity owner) {
         return owner instanceof ServerPlayer player && FREEZING.getOrDefault(player.getUUID(), false)
-                && weapon(player) == ROCKET_LAUNCHER;
+                && weapon(player) == ROCKET_LAUNCHER && variant(player) == ROCKET_FREEZEFRAME;
+    }
+
+    /** Le joueur projette de l'essence (lance-roquette rouge, clic droit maintenu) ? */
+    public static boolean isSpraying(ServerPlayer player) {
+        return FREEZING.getOrDefault(player.getUUID(), false)
+                && weapon(player) == ROCKET_LAUNCHER && variant(player) == ROCKET_FIRESTARTER;
+    }
+
+    /** Un jet d'essence depuis le canon, un peu dispersé. */
+    private static void spray(ServerPlayer player) {
+        ServerLevel level = player.serverLevel();
+        Vec3 muzzle = muzzle(player);
+        for (int i = 0; i < GAS_PER_TICK; i++) {
+            Gasoline gas = new Gasoline(ModEntities.GASOLINE.get(), level);
+            gas.setOwner(player);
+            Vec3 dir = player.getLookAngle().add(
+                    level.random.nextGaussian() * GAS_SPREAD, level.random.nextGaussian() * GAS_SPREAD,
+                    level.random.nextGaussian() * GAS_SPREAD).normalize();
+            double speed = GAS_SPEED * (0.8 + level.random.nextDouble() * 0.4);
+            // un peu étalés le long du canon pour que le jet soit continu
+            Vec3 start = muzzle.add(dir.scale(speed * i / GAS_PER_TICK));
+            gas.setPos(start.x, start.y, start.z);
+            gas.setDeltaMovement(dir.scale(speed).add(player.getDeltaMovement()));
+            level.addFreshEntity(gas);
+        }
+        level.sendParticles(ModParticles.GASOLINE_DROP.get(), muzzle.x, muzzle.y, muzzle.z, 4, 0.05, 0.05, 0.05, 0.1);
+        if (player.tickCount % 3 == 0) {
+            level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                    SoundEvents.HONEY_BLOCK_SLIDE, SoundSource.PLAYERS, 0.5F, 0.7F);
+        }
+    }
+
+    /** Clic droit relâché avec le lance-roquette vert : boulet, plus rapide si la charge est longue. */
+    public static void onCannonball(ServerPlayer player, int charge) {
+        if (weapon(player) != ROCKET_LAUNCHER || variant(player) != ROCKET_SRS || charge < CANNON_MIN_CHARGE
+                || !ready(LAST_CANNON, player, CANNON_COOLDOWN_TICKS)) {
+            return;
+        }
+        LAST_CANNON.put(player.getUUID(), player.tickCount);
+        ServerLevel level = player.serverLevel();
+        float progress = Math.min(1F, charge / (float) CANNON_CHARGE_TICKS);
+        Cannonball ball = new Cannonball(ModEntities.CANNONBALL.get(), level);
+        ball.setOwner(player);
+        Vec3 muzzle = muzzle(player);
+        Vec3 dir = player.getLookAngle();
+        ball.setPos(muzzle.x, muzzle.y, muzzle.z);
+        ball.shoot(dir.x, dir.y, dir.z, (float) (CANNON_MIN_SPEED + (CANNON_MAX_SPEED - CANNON_MIN_SPEED) * progress), 0F);
+        level.addFreshEntity(ball);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, SoundSource.PLAYERS, 1F, 0.5F);
     }
 
     /** Clic droit maintenu / relâché avec le lance-roquette : fige ou libère ses roquettes. */
     public static void onFreezeRockets(ServerPlayer player, boolean freezing) {
-        if (freezing && (weapon(player) != ROCKET_LAUNCHER || freezeEnergy(player) <= 0)) {
+        boolean held = FREEZING.getOrDefault(player.getUUID(), false);
+        if (freezing && !held && (weapon(player) != ROCKET_LAUNCHER || variant(player) == ROCKET_SRS
+                || freezeEnergy(player) < ALT_RESTART_ENERGY)) {
             return;
         }
         boolean was = FREEZING.getOrDefault(player.getUUID(), false);
         FREEZING.put(player.getUUID(), freezing);
-        if (was != freezing) {
+        if (was != freezing && variant(player) == ROCKET_FREEZEFRAME) {
             player.serverLevel().playSound(null, player.getX(), player.getY(), player.getZ(),
                     freezing ? SoundEvents.GLASS_PLACE : SoundEvents.GLASS_BREAK, SoundSource.PLAYERS, 0.5F,
                     freezing ? 1.6F : 1.8F);
@@ -245,10 +320,14 @@ public final class V1Weapons {
         UUID id = player.getUUID();
         int max = FREEZE_MAX_TICKS * FREEZE_RECHARGE_RATE;
         int energy = freezeEnergy(player);
-        if (isFreezing(player)) {
-            energy = Math.max(0, energy - FREEZE_RECHARGE_RATE);
+        boolean spraying = isSpraying(player) && energy > 0;
+        if (isFreezing(player) || spraying) {
+            energy = Math.max(0, energy - (spraying ? GAS_DRAIN : FREEZE_RECHARGE_RATE));
+            if (spraying) {
+                spray(player);
+            }
             if (energy == 0) {
-                FREEZING.put(id, false); // jauge vide : les roquettes repartent
+                FREEZING.put(id, false); // jauge vide : les roquettes repartent / plus d'essence
             }
         } else if (energy < max) {
             energy++;
@@ -315,6 +394,7 @@ public final class V1Weapons {
                         10, 0.2, 0.3, 0.2, 0.3);
             }
         }
+        detonateOnPath(level, from, to);
         level.sendParticles(ParticleTypes.ELECTRIC_SPARK, to.x, to.y, to.z, 15, 0.1, 0.1, 0.1, 0.3);
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.TRIDENT_THUNDER.value(), SoundSource.PLAYERS, 0.5F, 2F);
@@ -370,6 +450,7 @@ public final class V1Weapons {
                 }
             }
             PacketDistributor.sendToPlayersNear(level, null, to.x, to.y, to.z, 128, new LaserBeamPayload(beamFrom, to));
+            detonateOnPath(level, a, b);
             if (coin != null) {
                 coin.ricochet(player, SPIN_DAMAGE);
                 break;
@@ -389,6 +470,21 @@ public final class V1Weapons {
         }
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.TRIDENT_THUNDER.value(), SoundSource.PLAYERS, 0.5F, 1.6F);
+    }
+
+    /** Un rayon (laser, tir qui rebondit) fait exploser les roquettes et les boulets qu'il traverse. */
+    private static void detonateOnPath(ServerLevel level, Vec3 from, Vec3 to) {
+        AABB area = new AABB(from, to).inflate(1.0);
+        for (Rocket rocket : level.getEntitiesOfClass(Rocket.class, area, Rocket::isPickable)) {
+            if (rocket.getBoundingBox().inflate(rocket.getPickRadius()).clip(from, to).isPresent()) {
+                rocket.explode();
+            }
+        }
+        for (Cannonball ball : level.getEntitiesOfClass(Cannonball.class, area, Cannonball::isPickable)) {
+            if (ball.getBoundingBox().inflate(ball.getPickRadius()).clip(from, to).isPresent()) {
+                ball.explode();
+            }
+        }
     }
 
     /** Pièce la plus proche touchée par un rayon entre deux points, ou null. */
@@ -461,6 +557,7 @@ public final class V1Weapons {
         LAST_COIN.remove(id);
         LAST_SPIN.remove(id);
         LAST_ROCKET.remove(id);
+        LAST_CANNON.remove(id);
         FREEZING.remove(id);
         FREEZE_ENERGY.remove(id);
         COINS.remove(id);

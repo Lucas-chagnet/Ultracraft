@@ -79,6 +79,7 @@ public class Ultracraft {
         com.ultracraft.transformation.ModAttachments.ATTACHMENT_TYPES.register(modEventBus);
         // Entités (balle du revolver)
         com.ultracraft.weapon.ModEntities.ENTITY_TYPES.register(modEventBus);
+        com.ultracraft.weapon.ModParticles.PARTICLE_TYPES.register(modEventBus);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (Ultracraft) to respond directly to events.

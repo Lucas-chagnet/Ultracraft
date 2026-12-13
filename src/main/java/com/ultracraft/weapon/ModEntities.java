@@ -44,6 +44,26 @@ public final class ModEntities {
                     .updateInterval(1)
                     .build("rocket"));
 
+    /** Boulet du lance-roquette vert (S.R.S.). */
+    public static final Supplier<EntityType<Cannonball>> CANNONBALL = ENTITY_TYPES.register(
+            "cannonball",
+            () -> EntityType.Builder.<Cannonball>of(Cannonball::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .noSave()
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("cannonball"));
+
+    /** Jet d'essence du lance-roquette rouge (Firestarter). */
+    public static final Supplier<EntityType<Gasoline>> GASOLINE = ENTITY_TYPES.register(
+            "gasoline",
+            () -> EntityType.Builder.<Gasoline>of(Gasoline::new, MobCategory.MISC)
+                    .sized(0.25F, 0.25F)
+                    .noSave()
+                    .clientTrackingRange(6)
+                    .updateInterval(2)
+                    .build("gasoline"));
+
     private ModEntities() {
     }
 }

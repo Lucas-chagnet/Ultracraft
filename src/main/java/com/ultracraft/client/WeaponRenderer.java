@@ -70,7 +70,10 @@ public final class WeaponRenderer {
             return variant == V1Weapons.REVOLVER_SHARPSHOOTER ? "slamrevolver" : "revolver";
         }
         if (weapon == V1Weapons.ROCKET_LAUNCHER) {
-            return "rocketlauncher";
+            if (variant == V1Weapons.ROCKET_SRS) {
+                return "rocketlauncher_green";
+            }
+            return variant == V1Weapons.ROCKET_FIRESTARTER ? "rocketlauncher_red" : "rocketlauncher";
         }
         return null;
     }

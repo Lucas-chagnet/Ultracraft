@@ -92,6 +92,12 @@ public final class ModNetwork {
                         com.ultracraft.weapon.Rocket.toggleMount(player);
                     }
                 });
+        registrar.playToServer(CannonballPayload.TYPE, CannonballPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        V1Weapons.onCannonball(player, payload.charge());
+                    }
+                });
         registrar.playToServer(FreezeRocketsPayload.TYPE, FreezeRocketsPayload.STREAM_CODEC,
                 (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player) {
@@ -114,6 +120,11 @@ public final class ModNetwork {
                 (payload, context) -> WeaponClient.onRemoteWeapon(payload.entityId(), payload.weapon(), payload.variant()));
         registrar.playToClient(LaserBeamPayload.TYPE, LaserBeamPayload.STREAM_CODEC,
                 (payload, context) -> WeaponClient.onLaser(payload.from(), payload.to()));
+        registrar.playToClient(GasolinePuddlePayload.TYPE, GasolinePuddlePayload.STREAM_CODEC,
+                (payload, context) -> com.ultracraft.client.GasolineClient.onPuddle(payload.pos(), payload.face(),
+                        payload.ticks(), payload.burning()));
+        registrar.playToClient(SoakPayload.TYPE, SoakPayload.STREAM_CODEC,
+                (payload, context) -> com.ultracraft.client.SoakClient.onSoak(payload.entityId(), payload.amount()));
         registrar.playToClient(ParryPayload.TYPE, ParryPayload.STREAM_CODEC,
                 (payload, context) -> ParryEffects.onParry(payload.entityId()));
         registrar.playToClient(SlideStatePayload.TYPE, SlideStatePayload.STREAM_CODEC,

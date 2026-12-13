@@ -63,6 +63,10 @@ public class RevolverBullet extends Projectile {
             rocket.explode(); // une balle fait exploser la roquette en vol (ou figée)
             return;
         }
+        if (target instanceof Cannonball ball) {
+            ball.explode(); // et le boulet du lance-roquette vert
+            return;
+        }
         if (target instanceof Coin coin) {
             coin.ricochet(owner != null ? owner : this, V1Weapons.BULLET_DAMAGE); // ricochet vers un ennemi
             return;
