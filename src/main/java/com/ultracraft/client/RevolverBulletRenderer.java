@@ -75,6 +75,9 @@ public class RevolverBulletRenderer extends EntityRenderer<RevolverBullet> {
             event.registerEntityRenderer(ModEntities.CANNONBALL.get(), CannonballRenderer::new);
             // essence : seulement ses gouttes (particules)
             event.registerEntityRenderer(ModEntities.GASOLINE.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
+            // boss Astrévore (GeckoLib) et ses orbes (particules seulement)
+            event.registerEntityRenderer(ModEntities.ASTREVORE.get(), AstrevoreRenderer::new);
+            event.registerEntityRenderer(ModEntities.ASTREVORE_BOLT.get(), net.minecraft.client.renderer.entity.NoopRenderer::new);
         }
     }
 }

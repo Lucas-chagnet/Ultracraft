@@ -51,6 +51,14 @@ public final class ModKeyMappings {
             GLFW.GLFW_KEY_B,
             CATEGORY);
 
+    /** Faire tirer l'Astrévore quand on le chevauche (N par défaut). */
+    public static final KeyMapping DRAGON_SHOOT = new KeyMapping(
+            "key.ultracraft.dragon_shoot",
+            KeyConflictContext.IN_GAME,
+            InputConstants.Type.KEYSYM,
+            GLFW.GLFW_KEY_N,
+            CATEGORY);
+
     private ModKeyMappings() {
     }
 }

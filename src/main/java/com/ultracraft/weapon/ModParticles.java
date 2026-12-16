@@ -18,6 +18,10 @@ public final class ModParticles {
     public static final Supplier<SimpleParticleType> GASOLINE_DROP = PARTICLE_TYPES.register(
             "gasoline_drop", () -> new SimpleParticleType(false));
 
+    /** Flamme des réacteurs de l'Astrévore (jet des ailes). */
+    public static final Supplier<SimpleParticleType> JET_FLAME = PARTICLE_TYPES.register(
+            "jet_flame", () -> new SimpleParticleType(false));
+
     private ModParticles() {
     }
 }

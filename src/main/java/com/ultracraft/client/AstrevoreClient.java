@@ -1,0 +1,174 @@
+package com.ultracraft.client;
+
+import com.ultracraft.Ultracraft;
+import com.ultracraft.boss.Astrevore;
+import com.ultracraft.network.DragonShootPayload;
+
+import org.joml.Quaternionf;
+
+import com.mojang.math.Axis;
+
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.neoforged.neoforge.client.event.CalculateDetachedCameraDistanceEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import net.minecraft.util.Mth;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.client.event.RenderPlayerEvent;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * Commandes de l'Astrévore quand on le chevauche : le vol est calculé côté client (comme pour un cheval),
+ * on lui passe donc directement les touches. Seul le tir passe par le serveur.
+ */
+@EventBusSubscriber(modid = Ultracraft.MODID, value = Dist.CLIENT)
+public final class AstrevoreClient {
+    private AstrevoreClient() {
+    }
+
+    /** Inclinaison appliquée au cavalier en cours de rendu (à défaire après). */
+    private static Quaternionf riderTilt;
+
+    /**
+     * Le cavalier s'incline avec le dragon (montée, piqué) : il reste assis perpendiculaire à son dos.
+     * Priorité haute pour passer avant le rendu de V1, qui annule l'événement et dessine lui-même.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    static void tiltRider(RenderPlayerEvent.Pre event) {
+        riderTilt = null;
+        if (!(event.getEntity().getVehicle() instanceof Astrevore dragon)) {
+            return;
+        }
+        float pt = event.getPartialTick();
+        float pitch = dragon.getViewXRot(pt);
+        if (Math.abs(pitch) < 0.01F && Math.abs(dragon.getViewRoll(pt)) < 0.01F) {
+            return;
+        }
+        float yaw = Mth.rotLerp(pt, dragon.yBodyRotO, dragon.yBodyRot);
+        // rotation autour de l'axe "droite" du dragon, centrée sur le bas du cavalier (là où il est assis)
+        riderTilt = Axis.YP.rotationDegrees(-yaw).mul(Axis.XP.rotationDegrees(pitch))
+                .mul(Axis.ZP.rotationDegrees(dragon.getViewRoll(pt))).mul(Axis.YP.rotationDegrees(yaw));
+        event.getPoseStack().mulPose(riderTilt);
+    }
+
+    /** Rendu annulé (V1 dessiné à la place) : on défait l'inclinaison tout de suite. */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    static void untiltIfCanceled(RenderPlayerEvent.Pre event) {
+        if (event.isCanceled() && riderTilt != null) {
+            event.getPoseStack().mulPose(new Quaternionf(riderTilt).conjugate());
+            riderTilt = null;
+        }
+    }
+
+    @SubscribeEvent
+    static void untilt(RenderPlayerEvent.Post event) {
+        if (riderTilt != null) {
+            event.getPoseStack().mulPose(new Quaternionf(riderTilt).conjugate());
+            riderTilt = null;
+        }
+    }
+
+    /** Caméra éloignée quand on chevauche le dragon, pour bien le voir en entier. */
+    private static final float RIDE_CAMERA_DISTANCE = 10F;
+    /** Sensation de vitesse : champ de vision élargi selon la vitesse et l'accélération (degrés max). */
+    private static final float MAX_FOV_BOOST = 40F;
+    /** En accélérant, la caméra est "tirée" en arrière (blocs max) puis revient. */
+    private static final float MAX_CAMERA_PULL = 7F;
+    private static float fovBoost;
+    private static float fovBoostO;
+    private static float cameraPull;
+    private static float cameraPullO;
+    /** Tremblement de la caméra (1 au grand coup d'accélération, puis s'atténue). */
+    private static float shake;
+    private static double lastSpeed;
+    private static final java.util.Random SHAKE_RANDOM = new java.util.Random();
+    /** La caméra penche avec le dragon dans les virages (moitié de son inclinaison). */
+    private static final float CAMERA_ROLL = 0.5F;
+    /** Vue d'avant la chevauchée, remise en descendant (null = pas sur le dragon). */
+    private static CameraType cameraBeforeRide;
+
+    @SubscribeEvent
+    static void onCameraDistance(CalculateDetachedCameraDistanceEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null && mc.player.getVehicle() instanceof Astrevore) {
+            float pt = event.getCamera().getPartialTickTime();
+            event.setDistance(Math.max(event.getDistance(), RIDE_CAMERA_DISTANCE + Mth.lerp(pt, cameraPullO, cameraPull)));
+        }
+    }
+
+    @SubscribeEvent
+    static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null && mc.player.getVehicle() instanceof Astrevore dragon) {
+            event.setRoll(event.getRoll() + dragon.getViewRoll((float) event.getPartialTick()) * CAMERA_ROLL);
+            if (shake > 0.01F) {
+                event.setYaw(event.getYaw() + (SHAKE_RANDOM.nextFloat() - 0.5F) * shake * 4F);
+                event.setPitch(event.getPitch() + (SHAKE_RANDOM.nextFloat() - 0.5F) * shake * 4F);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    static void onFov(ViewportEvent.ComputeFov event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null && mc.player.getVehicle() instanceof Astrevore) {
+            event.setFOV(event.getFOV() + Mth.lerp((float) event.getPartialTick(), fovBoostO, fovBoost));
+        }
+    }
+
+    /** Vitesse et accélération du dragon -> champ de vision, recul de la caméra et tremblement. */
+    private static void updateSpeedFeel(Astrevore dragon) {
+        fovBoostO = fovBoost;
+        cameraPullO = cameraPull;
+        double speed = dragon == null ? 0 : dragon.getDeltaMovement().length();
+        double accel = dragon == null ? 0 : speed - lastSpeed;
+        lastSpeed = speed;
+        float wantedFov = (float) Math.min(MAX_FOV_BOOST, speed * 6 + Math.max(0, accel) * 60);
+        // ralenti (le monde tourne moins vite) : la vue se resserre, comme un temps suspendu
+        Minecraft mc = Minecraft.getInstance();
+        if (dragon != null && mc.level != null && mc.level.tickRateManager().tickrate() < 15F) {
+            wantedFov = -12F;
+        }
+        fovBoost += (wantedFov - fovBoost) * (wantedFov > fovBoost ? 0.35F : wantedFov < 0 ? 0.4F : 0.1F);
+        float wantedPull = (float) Math.min(MAX_CAMERA_PULL, Math.max(0, accel) * 25 + speed * 0.6);
+        cameraPull += (wantedPull - cameraPull) * (wantedPull > cameraPull ? 0.4F : 0.08F);
+        if (accel > 0.25) {
+            shake = Math.min(1F, shake + (float) accel * 2F); // grand coup d'accélération
+        }
+        shake *= 0.85F;
+        if (speed > 2.5) {
+            shake = Math.max(shake, (float) Math.min(0.25, (speed - 2.5) * 0.08)); // vibre à très grande vitesse
+        }
+    }
+
+    @SubscribeEvent
+    static void onClientTick(ClientTickEvent.Pre event) {
+        Minecraft mc = Minecraft.getInstance();
+        boolean riding = mc.player != null && mc.player.getVehicle() instanceof Astrevore;
+        // en montant : vue de derrière (caméra éloignée) ; en descendant : on remet la vue d'avant
+        if (riding && cameraBeforeRide == null) {
+            cameraBeforeRide = mc.options.getCameraType();
+            mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+        } else if (!riding && cameraBeforeRide != null) {
+            mc.options.setCameraType(cameraBeforeRide);
+            cameraBeforeRide = null;
+        }
+        updateSpeedFeel(riding ? (Astrevore) mc.player.getVehicle() : null);
+        if (mc.player == null || !(mc.player.getVehicle() instanceof Astrevore dragon)) {
+            while (ModKeyMappings.DRAGON_SHOOT.consumeClick()) {
+                // touche ignorée hors du dragon
+            }
+            return;
+        }
+        boolean free = mc.screen == null;
+        dragon.riderUp = free && mc.options.keyJump.isDown();
+        dragon.riderBoost = free && mc.options.keySprint.isDown();
+        while (ModKeyMappings.DRAGON_SHOOT.consumeClick()) {
+            PacketDistributor.sendToServer(DragonShootPayload.INSTANCE);
+        }
+    }
+}

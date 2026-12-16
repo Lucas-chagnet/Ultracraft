@@ -18,5 +18,9 @@
   "entity.ultracraft.rocket": "Roquette",
   "entity.ultracraft.cannonball": "Boulet de canon",
   "entity.ultracraft.gasoline": "Essence",
-  "entity.ultracraft.coin": "Pièce"
+  "entity.ultracraft.coin": "Pièce",
+  "entity.ultracraft.astrevore": "Astrévore",
+  "entity.ultracraft.astrevore_bolt": "Orbe d'énergie",
+  "item.ultracraft.astrevore_spawn_egg": "Oeuf d'apparition d'Astrévore",
+  "key.ultracraft.dragon_shoot": "Tir de l'Astrévore (chevauché)"
 }

@@ -64,6 +64,25 @@ public final class ModEntities {
                     .updateInterval(2)
                     .build("gasoline"));
 
+    /** Boss dragon-réacteur. */
+    public static final net.neoforged.neoforge.registries.DeferredHolder<EntityType<?>, EntityType<com.ultracraft.boss.Astrevore>> ASTREVORE = ENTITY_TYPES.register(
+            "astrevore",
+            () -> EntityType.Builder.<com.ultracraft.boss.Astrevore>of(com.ultracraft.boss.Astrevore::new, MobCategory.MONSTER)
+                    .sized(7.0F, 5.2F)
+                    .fireImmune()
+                    .clientTrackingRange(16)
+                    .build("astrevore"));
+
+    /** Orbe d'énergie tiré par l'Astrévore. */
+    public static final Supplier<EntityType<com.ultracraft.boss.AstrevoreBolt>> ASTREVORE_BOLT = ENTITY_TYPES.register(
+            "astrevore_bolt",
+            () -> EntityType.Builder.<com.ultracraft.boss.AstrevoreBolt>of(com.ultracraft.boss.AstrevoreBolt::new, MobCategory.MISC)
+                    .sized(0.5F, 0.5F)
+                    .noSave()
+                    .clientTrackingRange(8)
+                    .updateInterval(1)
+                    .build("astrevore_bolt"));
+
     private ModEntities() {
     }
 }

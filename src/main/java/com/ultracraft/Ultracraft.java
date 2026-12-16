@@ -54,6 +54,10 @@ public class Ultracraft {
     public static final DeferredItem<Item> EXAMPLE_ITEM = ITEMS.registerSimpleItem("example_item", new Item.Properties().food(new FoodProperties.Builder()
             .alwaysEdible().nutrition(1).saturationModifier(2f).build()));
 
+    /** Oeuf d'apparition de l'Astrévore. */
+    public static final DeferredItem<net.neoforged.neoforge.common.DeferredSpawnEggItem> ASTREVORE_SPAWN_EGG = ITEMS.register("astrevore_spawn_egg",
+            () -> new net.neoforged.neoforge.common.DeferredSpawnEggItem(com.ultracraft.weapon.ModEntities.ASTREVORE, 0x2E3340, 0xFF5A1F, new Item.Properties()));
+
     // Creates a creative tab with the id "ultracraft:example_tab" for the example item, that is placed after the combat tab
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder()
             .title(Component.translatable("itemGroup.ultracraft")) //The language key for the title of your CreativeModeTab
@@ -110,6 +114,9 @@ public class Ultracraft {
     private void addCreative(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.BUILDING_BLOCKS) {
             event.accept(EXAMPLE_BLOCK_ITEM);
+        }
+        if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) {
+            event.accept(ASTREVORE_SPAWN_EGG);
         }
     }
 

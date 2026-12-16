@@ -27,5 +27,9 @@
   "entity.ultracraft.rocket": "Rocket",
   "entity.ultracraft.cannonball": "Cannonball",
   "entity.ultracraft.gasoline": "Gasoline",
-  "entity.ultracraft.coin": "Coin"
+  "entity.ultracraft.coin": "Coin",
+  "entity.ultracraft.astrevore": "Astrevore",
+  "entity.ultracraft.astrevore_bolt": "Energy Orb",
+  "item.ultracraft.astrevore_spawn_egg": "Astrevore Spawn Egg",
+  "key.ultracraft.dragon_shoot": "Astrevore shot (riding)"
 }

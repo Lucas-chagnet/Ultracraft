@@ -92,6 +92,19 @@ public final class ModNetwork {
                         com.ultracraft.weapon.Rocket.toggleMount(player);
                     }
                 });
+        registrar.playToServer(SlowMotionPayload.TYPE, SlowMotionPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        com.ultracraft.boss.SlowMotion.trigger(player);
+                    }
+                });
+        registrar.playToServer(DragonShootPayload.TYPE, DragonShootPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player
+                            && player.getVehicle() instanceof com.ultracraft.boss.Astrevore dragon) {
+                        dragon.riderShoot(player);
+                    }
+                });
         registrar.playToServer(CannonballPayload.TYPE, CannonballPayload.STREAM_CODEC,
                 (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player) {
