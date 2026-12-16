@@ -86,6 +86,24 @@ public final class AstrevoreClient {
     private static float shake;
     private static double lastSpeed;
     private static final java.util.Random SHAKE_RANDOM = new java.util.Random();
+    /** La caméra est montée de ça (blocs) au-dessus du dragon, pour que son dos ne cache pas la vue. */
+    private static final double CAMERA_RAISE = 4.0;
+    private static java.lang.reflect.Method setCameraPosition;
+
+    /** Déplace la caméra (méthode protégée de Minecraft, appelée par réflexion une fois trouvée). */
+    private static void moveCamera(net.minecraft.client.Camera camera, net.minecraft.world.phys.Vec3 pos) {
+        try {
+            if (setCameraPosition == null) {
+                setCameraPosition = net.minecraft.client.Camera.class.getDeclaredMethod("setPosition",
+                        net.minecraft.world.phys.Vec3.class);
+                setCameraPosition.setAccessible(true);
+            }
+            setCameraPosition.invoke(camera, pos);
+        } catch (ReflectiveOperationException e) {
+            setCameraPosition = null;
+        }
+    }
+
     /** La caméra penche avec le dragon dans les virages (moitié de son inclinaison). */
     private static final float CAMERA_ROLL = 0.5F;
     /** Vue d'avant la chevauchée, remise en descendant (null = pas sur le dragon). */
@@ -105,6 +123,9 @@ public final class AstrevoreClient {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null && mc.player.getVehicle() instanceof Astrevore dragon) {
             event.setRoll(event.getRoll() + dragon.getViewRoll((float) event.getPartialTick()) * CAMERA_ROLL);
+            if (!mc.options.getCameraType().isFirstPerson()) {
+                moveCamera(event.getCamera(), event.getCamera().getPosition().add(0, CAMERA_RAISE, 0));
+            }
             if (shake > 0.01F) {
                 event.setYaw(event.getYaw() + (SHAKE_RANDOM.nextFloat() - 0.5F) * shake * 4F);
                 event.setPitch(event.getPitch() + (SHAKE_RANDOM.nextFloat() - 0.5F) * shake * 4F);
@@ -128,18 +149,16 @@ public final class AstrevoreClient {
         double accel = dragon == null ? 0 : speed - lastSpeed;
         lastSpeed = speed;
         float wantedFov = (float) Math.min(MAX_FOV_BOOST, speed * 6 + Math.max(0, accel) * 60);
-        // ralenti (le monde tourne moins vite) : la vue se resserre, comme un temps suspendu
-        Minecraft mc = Minecraft.getInstance();
-        if (dragon != null && mc.level != null && mc.level.tickRateManager().tickrate() < 15F) {
-            wantedFov = -12F;
-        }
-        fovBoost += (wantedFov - fovBoost) * (wantedFov > fovBoost ? 0.35F : wantedFov < 0 ? 0.4F : 0.1F);
+        fovBoost += (wantedFov - fovBoost) * (wantedFov > fovBoost ? 0.35F : 0.1F);
         float wantedPull = (float) Math.min(MAX_CAMERA_PULL, Math.max(0, accel) * 25 + speed * 0.6);
         cameraPull += (wantedPull - cameraPull) * (wantedPull > cameraPull ? 0.4F : 0.08F);
         if (accel > 0.25) {
             shake = Math.min(1F, shake + (float) accel * 2F); // grand coup d'accélération
         }
         shake *= 0.85F;
+        if (dragon != null && dragon.isMeteor()) {
+            shake = Math.max(shake, 0.35F); // la météorite fait trembler la vue
+        }
         if (speed > 2.5) {
             shake = Math.max(shake, (float) Math.min(0.25, (speed - 2.5) * 0.08)); // vibre à très grande vitesse
         }

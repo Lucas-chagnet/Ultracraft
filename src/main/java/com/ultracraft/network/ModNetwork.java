@@ -92,10 +92,12 @@ public final class ModNetwork {
                         com.ultracraft.weapon.Rocket.toggleMount(player);
                     }
                 });
-        registrar.playToServer(SlowMotionPayload.TYPE, SlowMotionPayload.STREAM_CODEC,
+        registrar.playToServer(MeteorImpactPayload.TYPE, MeteorImpactPayload.STREAM_CODEC,
                 (payload, context) -> {
-                    if (context.player() instanceof ServerPlayer player) {
-                        com.ultracraft.boss.SlowMotion.trigger(player);
+                    if (context.player() instanceof ServerPlayer player
+                            && player.getVehicle() instanceof com.ultracraft.boss.Astrevore dragon) {
+                        dragon.meteorImpact(player, new net.minecraft.world.phys.Vec3(payload.x(), payload.y(), payload.z()),
+                                payload.speed(), payload.size());
                     }
                 });
         registrar.playToServer(DragonShootPayload.TYPE, DragonShootPayload.STREAM_CODEC,

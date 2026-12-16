@@ -123,6 +123,19 @@ public final class V1Punch {
             ball.parry(player, look);
             coins = true; // effets du parry, sans soin (c'est sa propre arme)
         }
+        // Astrévore qui fonce sur le joueur (charge ou piqué) : stoppé net et renvoyé, comme un projectile
+        for (com.ultracraft.boss.Astrevore dragon : level.getEntitiesOfClass(com.ultracraft.boss.Astrevore.class,
+                area.inflate(8), d -> d.canBeParriedBy(player))) {
+            AABB box = dragon.getBoundingBox();
+            Vec3 closest = new Vec3(Mth.clamp(eye.x, box.minX, box.maxX), Mth.clamp(eye.y, box.minY, box.maxY),
+                    Mth.clamp(eye.z, box.minZ, box.maxZ));
+            Vec3 to = closest.subtract(eye);
+            if (to.length() > PARRY_RANGE + 1 || (to.length() > 0.5 && to.normalize().dot(look) < 0.2)) {
+                continue;
+            }
+            dragon.parry(player, look);
+            any = true;
+        }
         for (Projectile projectile : level.getEntitiesOfClass(Projectile.class, area,
                 p -> p.isAlive() && !(p instanceof Coin) && !(p instanceof com.ultracraft.weapon.Rocket)
                         && !(p instanceof com.ultracraft.weapon.Cannonball) && p.getOwner() != player && p.getDeltaMovement().lengthSqr() > 0.01)) {

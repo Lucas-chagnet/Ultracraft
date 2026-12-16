@@ -22,6 +22,14 @@ public final class ModParticles {
     public static final Supplier<SimpleParticleType> JET_FLAME = PARTICLE_TYPES.register(
             "jet_flame", () -> new SimpleParticleType(false));
 
+    /** Météorite de l'Astrévore : boule de plasma, braise, onde de choc. */
+    public static final Supplier<SimpleParticleType> METEOR_PLASMA = PARTICLE_TYPES.register(
+            "meteor_plasma", () -> new SimpleParticleType(false));
+    public static final Supplier<SimpleParticleType> METEOR_EMBER = PARTICLE_TYPES.register(
+            "meteor_ember", () -> new SimpleParticleType(false));
+    public static final Supplier<SimpleParticleType> METEOR_RING = PARTICLE_TYPES.register(
+            "meteor_ring", () -> new SimpleParticleType(false));
+
     private ModParticles() {
     }
 }

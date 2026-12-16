@@ -127,21 +127,44 @@ public class Astrevore extends Monster implements GeoEntity {
     private static final double GLIDE_FALL = 0.3;
     /** Virage : rapide à basse vitesse, large à pleine vitesse (degrés par tick). */
     private static final float TURN_SLOW = 9F;
-    private static final float TURN_FAST = 3F;
+    private static final float TURN_FAST = 5.5F;
     /**
      * Ligne droite : au-delà de STRAIGHT_KICK ticks en volant droit (en avançant), il prend un grand coup
      * d'accélération, puis plus il reste droit, plus il pousse fort et plus sa vitesse max monte.
      * Un virage ou un lâcher de Z fait vite retomber cet élan.
      */
-    private static final float STRAIGHT_TURN = 2.0F;
+    private static final float STRAIGHT_TURN = 2.5F;
+    /** Virage doux pendant l'accélération : on garde l'élan acquis (sans le faire monter). */
+    private static final float STRAIGHT_SOFT_TURN = 7F;
     private static final int STRAIGHT_KICK = 12;
     private static final double STRAIGHT_KICK_SPEED = 1.0;
     private static final int STRAIGHT_FULL = 120;
     private static final double STRAIGHT_THRUST_BONUS = 3.0;
     private static final double STRAIGHT_MAX_SPEED = 6.0;
-    /** Casser la ligne droite (virage serré ou freins) après ce temps d'accélération déclenche le ralenti. */
-    private static final int SLOW_MOTION_AFTER = 30;
-    private static final float SLOW_MOTION_TURN = 3.5F;
+    /**
+     * Météorite : après METEOR_TICKS en ligne droite (5 s), l'avant du dragon s'embrase ; s'il percute un
+     * bloc dans cet état, il explose (et casse les blocs) sans blesser ni lui ni son cavalier.
+     */
+    private static final int METEOR_TICKS = 100;
+    private static final float METEOR_POWER = 5F;
+    private static final float METEOR_POWER_PER_SPEED = 0.6F;
+    /**
+     * Plus il reste en météorite, plus elle grossit : boule de feu plus large et explosion plus forte.
+     * Taille x1 au départ, +1 toutes les METEOR_GROW_TICKS, jusqu'à METEOR_MAX_SIZE.
+     */
+    private static final int METEOR_GROW_TICKS = 20;
+    private static final float METEOR_MAX_SIZE = 50F;
+    /** Puissance d'explosion gagnée par taille, et puissance max (une TNT fait 4). */
+    private static final float METEOR_POWER_PER_SIZE = 2.5F;
+    private static final float METEOR_MAX_POWER = 16F;
+    /** Rayon du cratère creusé (blocs) : de base, gagné par taille, et max. */
+    private static final double CRATER_BASE = 3;
+    private static final double CRATER_PER_SIZE = 1.5;
+    private static final int CRATER_MAX = 80;
+    /** Avant du dragon (le museau), en unités Blockbench. */
+    private static final double NOSE_Y = 10.0;
+    private static final double NOSE_Z = 24.0;
+    private long lastMeteorImpact;
     /** Inclinaison dans les virages : degrés de roulis par degré de virage par tick, et max. */
     private static final float BANK_FACTOR = 5F;
     private static final float MAX_BANK = 55F;
@@ -451,6 +474,40 @@ public class Astrevore extends Monster implements GeoEntity {
         }
     }
 
+    /** Dégâts d'un parry de sa charge ou de son piqué, et vitesse à laquelle il est renvoyé. */
+    private static final float PARRY_DAMAGE = 30F;
+    private static final double PARRY_KNOCKBACK = 1.6;
+    private static final int PARRY_STUN = 50;
+
+    /** Il fonce sur ce joueur (charge de réacteurs ou piqué) : V1 peut le parry d'un coup de poing. */
+    public boolean canBeParriedBy(Player player) {
+        int state = getState();
+        if (isVehicle() || (state != STATE_DASH && state != STATE_DIVE)) {
+            return false;
+        }
+        Vec3 toPlayer = player.position().subtract(position());
+        return getDeltaMovement().dot(toPlayer) > 0; // il vient vers lui
+    }
+
+    /** Parry : sa charge est stoppée net, il est renvoyé où vise le joueur, blessé et sonné un moment. */
+    public void parry(Player player, Vec3 look) {
+        dashHit = true;
+        hurt(damageSources().playerAttack(player), PARRY_DAMAGE);
+        setDeltaMovement(look.scale(PARRY_KNOCKBACK).add(0, 0.6, 0));
+        hasImpulse = true;
+        hurtMarked = true;
+        entityData.set(FLYING, true);
+        setNoGravity(true);
+        setXRot(-30F);
+        setState(STATE_HOVER, PARRY_STUN);
+        ServerLevel server = (ServerLevel) level();
+        Vec3 c = getBoundingBox().getCenter();
+        server.sendParticles(ParticleTypes.CRIT, c.x, c.y, c.z, 60, 2, 1.5, 2, 0.8);
+        server.sendParticles(ParticleTypes.EXPLOSION, c.x, c.y, c.z, 4, 1.5, 1, 1.5, 0);
+        playSound(SoundEvents.ANVIL_LAND, 4F, 0.6F);
+        playSound(SoundEvents.ENDER_DRAGON_HURT, 5F, 0.8F);
+    }
+
     /** Planté au sol après l'impact : c'est le moment de le frapper. */
     private void recoverStep() {
         setXRot(0);
@@ -560,6 +617,9 @@ public class Astrevore extends Monster implements GeoEntity {
             float wanted = isFlying() ? Mth.clamp(turn * BANK_FACTOR, -MAX_BANK, MAX_BANK) : 0F;
             roll += (wanted - roll) * 0.15F;
             jetTrail();
+            if (isMeteor() && getControllingPassenger() instanceof Player) {
+                meteorEffect();
+            }
         }
     }
 
@@ -600,17 +660,110 @@ public class Astrevore extends Monster implements GeoEntity {
     @Override
     protected Vec3 getPassengerAttachmentPoint(Entity passenger, net.minecraft.world.entity.EntityDimensions dimensions,
             float partialTick) {
+        return modelPoint(0, SEAT_Y, SEAT_Z, partialTick);
+    }
+
+    /**
+     * Point du modèle (unités Blockbench, x vers la gauche, z vers l'avant) en décalage monde depuis les
+     * pieds du dragon, avec son inclinaison et son roulis exactement comme le rendu.
+     */
+    public Vec3 modelPoint(double mx, double my, double mz, float partialTick) {
         double unit = MODEL_SCALE / 16.0;
         double pivot = PITCH_PIVOT * unit;
-        double y = SEAT_Y * unit - pivot;
-        double z = SEAT_Z * unit;
+        double x0 = mx * unit, y0 = my * unit - pivot, z = mz * unit;
         // même ordre que le rendu : roulis (axe avant) puis tangage (axe droite), autour du pivot
         float roll = getViewRoll(partialTick) * Mth.DEG_TO_RAD;
-        double x = -y * Mth.sin(roll);
-        y = y * Mth.cos(roll);
+        double x = x0 * Mth.cos(roll) - y0 * Mth.sin(roll);
+        double y = x0 * Mth.sin(roll) + y0 * Mth.cos(roll);
         float pitch = getViewXRot(partialTick) * Mth.DEG_TO_RAD;
         double cos = Mth.cos(pitch), sin = Mth.sin(pitch);
         return new Vec3(x, y * cos - z * sin + pivot, y * sin + z * cos).yRot(-yBodyRot * Mth.DEG_TO_RAD);
+    }
+
+    /** En météorite (cavalier lancé depuis 5 s en ligne droite) : l'avant est en feu. */
+    public boolean isMeteor() {
+        return straightTicks >= METEOR_TICKS;
+    }
+
+    /** Taille de la météorite : 1 au départ, grandit tant qu'il reste lancé (0 hors météorite). */
+    public float meteorSize() {
+        return isMeteor() ? Math.min(METEOR_MAX_SIZE, 1F + (straightTicks - METEOR_TICKS) / (float) METEOR_GROW_TICKS) : 0F;
+    }
+
+    /** Flammes de rentrée atmosphérique autour du museau (côté client du cavalier). */
+    private void meteorEffect() {
+        Vec3 nose = position().add(modelPoint(0, NOSE_Y, NOSE_Z, 1F));
+        Vec3 v = getDeltaMovement();
+        Vec3 fwd = Vec3.directionFromRotation(getXRot(), getYRot());
+        Vec3 side = fwd.cross(new Vec3(0, 1, 0));
+        side = side.lengthSqr() < 1e-4 ? new Vec3(1, 0, 0) : side.normalize();
+        Vec3 up = side.cross(fwd).normalize();
+        float size = meteorSize();
+        double r = 1.6 / 16.0 * MODEL_SCALE * 4 * (1 + (size - 1) * 0.5);
+        int count = (int) Math.min(220, 14 * size);
+        for (int i = 0; i < count; i++) {
+            double a = random.nextDouble() * Math.PI * 2;
+            Vec3 out = side.scale(Math.cos(a)).add(up.scale(Math.sin(a)));
+            Vec3 p = nose.add(out.scale(r * random.nextDouble())).add(fwd.scale(0.6));
+            // la flamme épouse l'avant puis file le long du corps
+            Vec3 vel = v.scale(0.85).add(out.scale(0.15)).add(fwd.scale(-0.35));
+            level().addParticle(com.ultracraft.weapon.ModParticles.METEOR_PLASMA.get(), p.x, p.y, p.z, vel.x, vel.y, vel.z);
+        }
+        // braises arrachées qui retombent derrière
+        for (int i = 0; i < 4; i++) {
+            double a = random.nextDouble() * Math.PI * 2;
+            Vec3 out = side.scale(Math.cos(a)).add(up.scale(Math.sin(a)));
+            Vec3 vel = v.scale(0.6).add(out.scale(0.25 + random.nextDouble() * 0.2)).add(fwd.scale(-0.3));
+            level().addParticle(com.ultracraft.weapon.ModParticles.METEOR_EMBER.get(), nose.x, nose.y, nose.z, vel.x, vel.y, vel.z);
+        }
+        // onde de choc devant le museau (il fend l'air)
+        if (tickCount % 3 == 0) {
+            Vec3 front = nose.add(fwd.scale(1.2 * size));
+            level().addParticle(com.ultracraft.weapon.ModParticles.METEOR_RING.get(), front.x, front.y, front.z, v.x, v.y, v.z);
+        }
+        level().addParticle(ParticleTypes.LARGE_SMOKE, nose.x, nose.y, nose.z, v.x * 0.5, v.y * 0.5, v.z * 0.5);
+        if (tickCount % 6 == 0) {
+            level().playLocalSound(getX(), getY(), getZ(), SoundEvents.BLAZE_BURN, SoundSource.PLAYERS, 2F, 0.5F, false);
+        }
+    }
+
+    /** Impact de la météorite (serveur) : explosion qui casse les blocs, sans toucher au dragon ni au cavalier. */
+    public void meteorImpact(Player rider, Vec3 at, float speed, float size) {
+        long now = level().getGameTime();
+        if (now - lastMeteorImpact < 10 || at.distanceTo(position()) > 16) {
+            return;
+        }
+        lastMeteorImpact = now;
+        size = Mth.clamp(size, 1F, METEOR_MAX_SIZE);
+        float power = Math.min(METEOR_MAX_POWER, METEOR_POWER + Math.max(0F, speed) * METEOR_POWER_PER_SPEED
+                + (size - 1F) * METEOR_POWER_PER_SIZE);
+        net.minecraft.world.level.ExplosionDamageCalculator spare = new net.minecraft.world.level.ExplosionDamageCalculator() {
+            @Override
+            public boolean shouldDamageEntity(net.minecraft.world.level.Explosion explosion, Entity entity) {
+                return entity != Astrevore.this && entity != rider;
+            }
+        };
+        level().explode(this, null, spare, at.x, at.y, at.z, power, true, Level.ExplosionInteraction.TNT);
+        ServerLevel server = (ServerLevel) level();
+        // grosse météorite : un vrai cratère, creusé sur plusieurs ticks
+        int crater = (int) Math.min(CRATER_MAX, CRATER_BASE + (size - 1F) * CRATER_PER_SIZE);
+        if (size > 1.5F) {
+            MeteorCrater.dig(server, at, crater);
+            server.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS,
+                    Math.min(40F, 4F + size), 0.4F);
+            server.playSound(null, at.x, at.y, at.z, SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.PLAYERS,
+                    Math.min(40F, 4F + size), 0.5F);
+        }
+        server.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y, at.z, 2, 1, 1, 1, 0);
+        double spread = 2 + Math.max(power * 0.3, crater * 0.5); // gerbe à la taille de l'explosion
+        server.sendParticles(com.ultracraft.weapon.ModParticles.METEOR_PLASMA.get(), at.x, at.y, at.z, (int) Math.min(1500, 120 + crater * 20), spread, spread, spread, 0.6 + power * 0.02);
+        server.sendParticles(com.ultracraft.weapon.ModParticles.METEOR_EMBER.get(), at.x, at.y, at.z, (int) Math.min(800, 80 + crater * 10), spread * 0.5, spread * 0.5, spread * 0.5, 0.8 + power * 0.03);
+        for (int i = 0; i < 3 + crater / 4; i++) {
+            server.sendParticles(com.ultracraft.weapon.ModParticles.METEOR_RING.get(), at.x, at.y + i, at.z, 1, 0, 0, 0, 0);
+        }
+        if (crater > 6) {
+            server.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y, at.z, Math.min(40, crater / 2), crater * 0.4, crater * 0.3, crater * 0.4, 0);
+        }
     }
 
     /**
@@ -642,9 +795,15 @@ public class Astrevore extends Monster implements GeoEntity {
         setXRot(Mth.approachDegrees(getXRot(), noseWanted, Math.max(2F, turn * 0.7F)));
         Vec3 heading = Vec3.directionFromRotation(getXRot(), getYRot());
         // ligne droite : l'élan monte tant qu'il avance sans tourner, et retombe vite sinon
-        float turning = Math.abs(Mth.wrapDegrees(getYRot() - yawBefore)) + Math.abs(getXRot() - pitchBefore);
-        if (forward > 0 && turning < STRAIGHT_TURN) {
+        // seuls les virages gauche/droite comptent : monter ou descendre ne casse pas la ligne droite
+        float turning = Math.abs(Mth.wrapDegrees(getYRot() - yawBefore));
+        if (forward > 0 && turning >= STRAIGHT_TURN && turning < STRAIGHT_SOFT_TURN && straightTicks > 0) {
+            // virage souple : l'élan est gardé tel quel
+        } else if (forward > 0 && turning < STRAIGHT_TURN) {
             straightTicks++;
+            if (straightTicks == METEOR_TICKS) {
+                level().playLocalSound(getX(), getY(), getZ(), SoundEvents.FIRECHARGE_USE, SoundSource.PLAYERS, 4F, 0.5F, false);
+            }
             if (straightTicks == STRAIGHT_KICK) {
                 v = v.add(heading.scale(STRAIGHT_KICK_SPEED)); // le grand coup d'accélération
                 level().playLocalSound(getX(), getY(), getZ(), SoundEvents.FIREWORK_ROCKET_LAUNCH,
@@ -658,10 +817,6 @@ public class Astrevore extends Monster implements GeoEntity {
                 }
             }
         } else {
-            if (straightTicks >= SLOW_MOTION_AFTER && (forward < 0 || turning >= SLOW_MOTION_TURN)) {
-                // à fond et on casse la trajectoire : ralenti (le serveur décide s'il peut)
-                net.neoforged.neoforge.network.PacketDistributor.sendToServer(com.ultracraft.network.SlowMotionPayload.INSTANCE);
-            }
             straightTicks = Math.max(0, straightTicks - (forward > 0 ? 8 : 15));
         }
         double straight = straightTicks < STRAIGHT_KICK ? 0
@@ -684,6 +839,9 @@ public class Astrevore extends Monster implements GeoEntity {
         // gravité, et portance des ailes selon la vitesse horizontale
         double horizontal = Math.sqrt(v.x * v.x + v.z * v.z);
         double lift = FLY_GRAVITY * Math.min(1.1, horizontal / LIFT_SPEED);
+        if (forward > 0) {
+            lift = FLY_GRAVITY; // en vol propulsé, monter ou descendre ne fait ni perdre ni gagner de vitesse
+        }
         v = v.add(0, lift - FLY_GRAVITY, 0);
         // frottement de l'air (freins avec S), vitesse max, chute plafonnée quand il plane
         v = v.scale(forward < 0 ? BRAKE_DRAG : AIR_DRAG);
@@ -695,8 +853,16 @@ public class Astrevore extends Monster implements GeoEntity {
             v = new Vec3(v.x, Mth.lerp(0.2, v.y, -GLIDE_FALL), v.z);
         }
         setDeltaMovement(v);
+        boolean meteor = isMeteor();
         move(MoverType.SELF, v);
-        if (horizontalCollision) {
+        if (meteor && (horizontalCollision || verticalCollision)) {
+            // la météorite s'écrase : explosion (serveur), le dragon rebondit et perd son élan
+            Vec3 nose = position().add(modelPoint(0, NOSE_Y, NOSE_Z, 1F));
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                    new com.ultracraft.network.MeteorImpactPayload(nose.x, nose.y, nose.z, (float) v.length(), meteorSize()));
+            straightTicks = 0;
+            setDeltaMovement(v.normalize().scale(-0.6).add(0, 0.5, 0));
+        } else if (horizontalCollision) {
             setDeltaMovement(getDeltaMovement().multiply(0.3, 1, 0.3));
         }
         calculateEntityAnimation(true);
