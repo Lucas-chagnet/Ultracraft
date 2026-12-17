@@ -483,6 +483,9 @@ public final class TransformedPlayerRenderer {
         Integer attackStart = attackStartTick(player);
         BbAnimation coin = visual.coinThrow(model);
         Integer coinStart = WeaponClient.coinStartTick(player);
+        if (coinStart != null && coinStart > player.tickCount) {
+            coinStart = null; // lancer d'avant une mort ou un changement de monde : il cachait le coup de poing
+        }
         if (coin != null && coinStart != null && (attack == null || attackStart == null || coinStart >= attackStart)) {
             return new Strike(coin, coinStart, COIN_THROW_SPEED);
         }

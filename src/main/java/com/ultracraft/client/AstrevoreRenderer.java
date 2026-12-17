@@ -27,11 +27,66 @@ import software.bernie.geckolib.renderer.layer.AutoGlowingGeoLayer;
 public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
     /** Hauteur (en blocs, avant agrandissement) du centre autour duquel le corps s'incline. */
     private static final float PITCH_PIVOT = Astrevore.PITCH_PIVOT / 16F;
+    /** Position (avant/arrière, en blocs avant agrandissement) des pattes arrière, pivot quand il se cabre. */
+    private static final float HIND_Z = -17.3F / 16F;
+    /** Angle max quand il se cabre pour piétiner (degrés). */
+    private static final float REAR_MAX = 35F;
+
+    private static float smooth(float x) {
+        x = Mth.clamp(x, 0F, 1F);
+        return x * x * (3F - 2F * x);
+    }
+
+    /** Se cabre (piétinement) : monte, tient, puis s'écrase au moment du choc. */
+    static float rearAngle(Astrevore dragon, float partialTick) {
+        if (dragon.getState() != Astrevore.STATE_STOMP) {
+            return 0F;
+        }
+        float t = dragon.stateTime(partialTick);
+        float slam = Astrevore.STOMP_HIT - 2;
+        if (t < slam - 4) {
+            return REAR_MAX * smooth(t / (slam - 4));
+        }
+        if (t < slam) {
+            return REAR_MAX;
+        }
+        if (t < slam + 3) {
+            return Mth.lerp((t - slam) / 3F, REAR_MAX, -3F);
+        }
+        return Mth.lerp(smooth((t - slam - 3) / (Astrevore.STOMP_TICKS - slam - 3)), -3F, 0F);
+    }
 
     public AstrevoreRenderer(EntityRendererProvider.Context context) {
         super(context, new Model());
         shadowRadius = 5F;
         addRenderLayer(new AutoGlowingGeoLayer<>(this));
+    }
+
+    /** Bouts des ailes-réacteurs (unités Blockbench, dans l'os de l'aile au repos ; x pour l'aile gauche). */
+    private static final float[] WING_TIP = { 18F, 17F, -8F };
+    private static final String[] WING_BONES = { "wing", "wing2" };
+
+    @Override
+    public void render(Astrevore dragon, float entityYaw, float partialTick, PoseStack poseStack,
+                       net.minecraft.client.renderer.MultiBufferSource buffers, int packedLight) {
+        super.render(dragon, entityYaw, partialTick, poseStack, buffers, packedLight);
+        // où sont vraiment les bouts des ailes une fois animées (vol stationnaire : tournées vers le bas)
+        for (int i = 0; i < 2; i++) {
+            GeoBone bone = getGeoModel().getBone(WING_BONES[i]).orElse(null);
+            if (bone == null) {
+                continue;
+            }
+            if (!bone.isTrackingMatrices()) {
+                bone.setTrackingMatrices(true); // pris en compte dès l'image suivante
+                continue;
+            }
+            float x = Math.copySign(WING_TIP[0], bone.getPivotX());
+            org.joml.Vector4f p = new org.joml.Vector4f((x - bone.getPivotX()) / 16F, (WING_TIP[1] - bone.getPivotY()) / 16F,
+                    (WING_TIP[2] - bone.getPivotZ()) / 16F, 1F);
+            bone.getWorldSpaceMatrix().transform(p);
+            dragon.hoverTips[i] = new net.minecraft.world.phys.Vec3(p.x, p.y, p.z);
+        }
+        dragon.hoverTipsTick = dragon.tickCount;
     }
 
     @Override
@@ -41,11 +96,25 @@ public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
         float s = Astrevore.MODEL_SCALE;
         // la tête du modèle Blockbench est vers +Z (le "sud") : on le retourne pour qu'il vole tête en avant
         poseStack.mulPose(Axis.YP.rotationDegrees(180F));
+        // au sol : le corps suit la pente sous ses pattes et se met à la hauteur où ses pieds touchent le sol
+        AstrevoreLegs.fitBody(dragon, partialTick);
+        poseStack.translate(0, dragon.fitOffset, 0);
+        poseStack.translate(0, 0, dragon.zMid * s);
+        poseStack.mulPose(Axis.XP.rotationDegrees(dragon.fitPitch));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(dragon.fitRoll));
+        poseStack.translate(0, 0, -dragon.zMid * s);
         float pitch = dragon.getViewXRot(partialTick);
         poseStack.translate(0, PITCH_PIVOT * s, 0);
         poseStack.mulPose(Axis.XP.rotationDegrees(pitch));
         poseStack.mulPose(Axis.ZP.rotationDegrees(dragon.getViewRoll(partialTick))); // penche dans les virages
         poseStack.translate(0, -PITCH_PIVOT * s, 0);
+        float rear = rearAngle(dragon, partialTick);
+        if (rear != 0F) {
+            // piétinement : il se cabre en pivotant sur ses pattes arrière
+            poseStack.translate(0, 0, HIND_Z * s);
+            poseStack.mulPose(Axis.XP.rotationDegrees(-rear));
+            poseStack.translate(0, 0, -HIND_Z * s);
+        }
         poseStack.scale(s, s, s); // le sol de Blockbench (y = 0) est le sol du monde
     }
 
@@ -55,13 +124,7 @@ public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
         /** Pattes : avant gauche, avant droite, arrière gauche, arrière droite. */
         private static final String[] THIGHS = { "leg_fl_thigh", "leg_fr_thigh", "leg_hl_thigh", "leg_hr_thigh" };
         private static final String[] SHINS = { "leg_fl_shin", "leg_fr_shin", "leg_hl_shin", "leg_hr_shin" };
-        /** Position des pieds dans le modèle (x : côté, z : avant), en unités Blockbench. */
-        private static final float[][] FEET = { { 5F, 1.7F }, { -5F, 1.7F }, { 4.5F, -17.3F }, { -4.5F, -17.3F } };
-        /** Longueur d'un segment de patte (cuisse ou tibia), en unités Blockbench. */
-        private static final float LEG_SEGMENT = 5.5F;
-        private static final float MAX_BEND = 1.1F;
-        /** Le corps descend d'au plus ça (blocs) quand le sol manque sous des pattes. */
-        private static final float MAX_DROP = 0.8F;
+        private final AstrevoreLegs legs = new AstrevoreLegs();
 
         Model() {
             super(ResourceLocation.fromNamespaceAndPath(Ultracraft.MODID, "astrevore"));
@@ -71,7 +134,40 @@ public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
         public void setCustomAnimations(Astrevore dragon, long instanceId, AnimationState<Astrevore> state) {
             super.setCustomAnimations(dragon, instanceId, state);
             lookAtTarget(state);
-            placeFeet(dragon);
+            float pt = (float) state.getPartialTick();
+            legs.apply(this, dragon, pt);
+            attackPose(dragon, pt);
+        }
+
+        /** Poses d'attaque provisoires : patte levée puis abattue (griffe), pattes avant levées (piétinement). */
+        private void attackPose(Astrevore dragon, float pt) {
+            int st = dragon.getState();
+            float t = dragon.stateTime(pt);
+            if (st == Astrevore.STATE_CLAW) {
+                float hit = Astrevore.CLAW_HIT;
+                float raise;
+                if (t < hit) {
+                    raise = smooth(t / hit) * 1.4F;
+                } else if (t < hit + 3) {
+                    raise = Mth.lerp((t - hit) / 3F, 1.4F, -0.4F);
+                } else {
+                    raise = Mth.lerp(smooth((t - hit - 3) / (Astrevore.CLAW_TICKS - hit - 3)), -0.4F, 0F);
+                }
+                int leg = dragon.isClawLeft() ? 0 : 1;
+                float side = dragon.isClawLeft() ? 1F : -1F;
+                float sweep = t < hit ? smooth(t / hit) * 0.4F : Mth.lerp(Math.min(1F, (t - hit) / 3F), 0.4F, -0.5F) * (1F - smooth((t - hit - 3) / 7F));
+                getBone(THIGHS[leg]).ifPresent(b -> {
+                    b.setRotX(b.getRotX() - raise);
+                    b.setRotZ(b.getRotZ() + side * sweep);
+                });
+                getBone(SHINS[leg]).ifPresent(b -> b.setRotX(b.getRotX() + Math.max(0F, raise) * 0.7F));
+            } else if (st == Astrevore.STATE_STOMP) {
+                float k = Math.max(0F, rearAngle(dragon, pt)) / REAR_MAX;
+                for (int leg = 0; leg < 2; leg++) {
+                    getBone(THIGHS[leg]).ifPresent(b -> b.setRotX(b.getRotX() - 0.9F * k));
+                    getBone(SHINS[leg]).ifPresent(b -> b.setRotX(b.getRotX() + 1.0F * k));
+                }
+            }
         }
 
         /** Le regard (gauche/droite) est réparti sur tout le cou. L'inclinaison haut/bas n'est pas reprise :
@@ -89,60 +185,5 @@ public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
             }
         }
 
-        /** Pieds posés sur le relief quand il est au sol. */
-        private void placeFeet(Astrevore dragon) {
-            float[] wanted = new float[4];
-            if (!dragon.isFlying() && dragon.onGround()) {
-                float yaw = dragon.yBodyRot * Mth.DEG_TO_RAD;
-                double fx = -Mth.sin(yaw), fz = Mth.cos(yaw); // avant
-                double lx = Mth.cos(yaw), lz = Mth.sin(yaw); // gauche
-                float unit = Astrevore.MODEL_SCALE / 16F;
-                for (int i = 0; i < 4; i++) {
-                    double x = dragon.getX() + (lx * FEET[i][0] + fx * FEET[i][1]) * unit;
-                    double z = dragon.getZ() + (lz * FEET[i][0] + fz * FEET[i][1]) * unit;
-                    wanted[i] = (float) (groundHeight(dragon.level(), x, dragon.getY(), z) - dragon.getY());
-                }
-            }
-            float drop = 0;
-            for (int i = 0; i < 4; i++) {
-                dragon.legOffsets[i] = Mth.lerp(0.15F, dragon.legOffsets[i], wanted[i]);
-                drop = Math.min(drop, dragon.legOffsets[i]);
-            }
-            drop = Math.max(drop, -MAX_DROP);
-            float toModel = 16F / Astrevore.MODEL_SCALE;
-            if (drop < 0) {
-                float d = drop * toModel;
-                getBone("root").ifPresent(b -> b.setPosY(b.getPosY() + d));
-            }
-            for (int i = 0; i < 4; i++) {
-                // hauteur dont ce pied doit monter par rapport au corps : la patte se plie d'autant
-                float rise = (dragon.legOffsets[i] - drop) * toModel;
-                if (rise < 0.05F) {
-                    continue;
-                }
-                float bend = (float) Math.min(MAX_BEND, Math.acos(Mth.clamp(1F - rise / (2F * LEG_SEGMENT), -1F, 1F)));
-                GeoBone thigh = getBone(THIGHS[i]).orElse(null);
-                GeoBone shin = getBone(SHINS[i]).orElse(null);
-                if (thigh == null || shin == null) {
-                    continue;
-                }
-                thigh.setRotX(thigh.getRotX() + bend);
-                shin.setRotX(shin.getRotX() - 2F * bend);
-            }
-        }
-
-        /** Haut du sol solide sous un point (cherche un peu au-dessus et en dessous). */
-        private static double groundHeight(Level level, double x, double y, double z) {
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-            int top = Mth.floor(y + 1.2);
-            for (int by = top; by >= Mth.floor(y - 2); by--) {
-                pos.set(Mth.floor(x), by, Mth.floor(z));
-                VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos);
-                if (!shape.isEmpty()) {
-                    return by + shape.max(net.minecraft.core.Direction.Axis.Y);
-                }
-            }
-            return y - 2;
-        }
     }
 }

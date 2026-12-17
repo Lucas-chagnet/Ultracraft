@@ -50,13 +50,19 @@ import software.bernie.geckolib.util.GeckoLibUtil;
 public class Astrevore extends Monster implements GeoEntity {
     // ------------------------------------------------------------------ états de combat
     public static final int STATE_IDLE = 0;
-    public static final int STATE_HOVER = 1;
-    public static final int STATE_DASH_WINDUP = 2;
-    public static final int STATE_DASH = 3;
-    public static final int STATE_SHOOT = 4;
-    public static final int STATE_ASCEND = 5;
-    public static final int STATE_MARK = 6;
-    public static final int STATE_DIVE = 7;
+    /** Au sol : marche vers sa cible. */
+    public static final int STATE_STALK = 1;
+    /** S'envole et vise, réacteurs qui chauffent. */
+    public static final int STATE_TAKEOFF = 2;
+    /** Charge en ligne droite, très vite. */
+    public static final int STATE_CHARGE = 3;
+    /** Coup de griffe d'une patte avant. */
+    public static final int STATE_CLAW = 4;
+    /** Se cabre et écrase le sol des deux pattes avant : onde de choc. */
+    public static final int STATE_STOMP = 5;
+    /** Freine et redescend se poser. */
+    public static final int STATE_LANDING = 6;
+    /** Immobile au sol (après une charge, un choc ou un parry) : le moment de le frapper. */
     public static final int STATE_RECOVER = 8;
 
     private static final EntityDataAccessor<Integer> STATE =
@@ -64,6 +70,12 @@ public class Astrevore extends Monster implements GeoEntity {
     private static final EntityDataAccessor<Boolean> FLYING =
             SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> ENRAGED =
+            SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.BOOLEAN);
+    /** Change à chaque nouvelle action (même répétée) : le client recompte le temps de l'action. */
+    private static final EntityDataAccessor<Integer> SERIAL =
+            SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.INT);
+    /** Patte qui griffe : gauche ou droite. */
+    private static final EntityDataAccessor<Boolean> CLAW_LEFT =
             SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.BOOLEAN);
 
     // ------------------------------------------------------------------ réglages
@@ -74,22 +86,45 @@ public class Astrevore extends Monster implements GeoEntity {
     /** Selle : hauteur et avancée sur le dos (unités Blockbench). */
     private static final double SEAT_Y = 13.0;
     private static final double SEAT_Z = 0.0;
-    private static final double HOVER_RADIUS = 18;
-    private static final double HOVER_HEIGHT = 10;
-    private static final double HOVER_SPEED = 0.75;
-    private static final double DASH_SPEED = 2.2;
-    private static final int DASH_WINDUP = 14;
-    private static final int DASH_TICKS = 18;
-    private static final float DASH_DAMAGE = 14F;
-    private static final double ASCEND_HEIGHT = 38;
-    private static final int MARK_TICKS = 30;
-    private static final int MARK_LOCK = 10;
-    private static final double DIVE_SPEED = 3.2;
-    private static final float DIVE_EXPLOSION = 5F;
-    private static final int RECOVER_TICKS = 40;
-    private static final int DIVE_COOLDOWN = 260;
-
-    private static final DustParticleOptions RED_DUST = new DustParticleOptions(new Vec3(1.0, 0.15, 0.05).toVector3f(), 2.0F);
+    // ---- combat au sol
+    /** Vitesse de marche (blocs/tick) et rotation au sol (degrés/tick : il est énorme, il tourne lentement). */
+    private static final double WALK_SPEED = 0.32;
+    private static final float TURN_ON_GROUND = 5F;
+    /** Il s'arrête de marcher à cette distance (centre à centre) pour frapper. */
+    private static final double MELEE_STOP = 5.5;
+    private static final double CLAW_RANGE = 8.5;
+    private static final double CLAW_REACH = 8.0;
+    public static final int CLAW_TICKS = 22;
+    /** Tick où la griffe frappe (avant : patte levée, c'est le signal pour esquiver). */
+    public static final int CLAW_HIT = 12;
+    private static final float CLAW_DAMAGE = 16F;
+    public static final int STOMP_TICKS = 34;
+    /** Tick où les pattes retombent (on peut sauter par-dessus l'onde de choc). */
+    public static final int STOMP_HIT = 22;
+    private static final double STOMP_RADIUS = 9;
+    private static final double STOMP_PREFERRED = 5;
+    private static final float STOMP_DAMAGE = 18F;
+    private static final int MELEE_COOLDOWN = 20;
+    // ---- envol et charge
+    /** Cible plus loin que ça : il s'envole pour la charger. */
+    private static final double CHARGE_MIN_DISTANCE = 16;
+    /** Il n'arrive pas à l'atteindre à pied depuis ce temps : il charge. */
+    private static final int STALK_GIVE_UP = 120;
+    private static final int TAKEOFF_TICKS = 22;
+    /** Enragé, il enchaîne une 2e charge sans se poser : demi-tour plus court. */
+    private static final int TAKEOFF_CHAIN = 14;
+    private static final double TAKEOFF_HEIGHT = 4;
+    private static final double CHARGE_SPEED = 3.6;
+    private static final int CHARGE_MAX_TICKS = 30;
+    /** Il continue sa ligne jusqu'à dépasser sa cible de ça (blocs). */
+    private static final double CHARGE_OVERSHOOT = 12;
+    private static final float CHARGE_DAMAGE = 22F;
+    private static final int CHARGE_COOLDOWN = 160;
+    /** Charge qui finit dans un mur ou le sol : explosion, puis sonné. */
+    private static final float CRASH_EXPLOSION = 3.5F;
+    private static final int CRASH_STUN = 70;
+    private static final int LANDING_MAX = 60;
+    private static final int RECOVER_TICKS = 16;
 
     private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
     private final ServerBossEvent bossEvent = (ServerBossEvent) new ServerBossEvent(
@@ -98,11 +133,22 @@ public class Astrevore extends Monster implements GeoEntity {
     private int stateTicks;
     private int stateDuration;
     private int shotsLeft;
-    private int diveCooldown = 120;
-    private double orbitAngle;
-    private Vec3 diveTarget;
-    private Vec3 dashDir = Vec3.ZERO;
-    private boolean dashHit;
+    private int meleeCooldown = 20;
+    private int chargeCooldown = 60;
+    private int chargesLeft;
+    private int clawCombo;
+    private int pendingRecover = RECOVER_TICKS;
+    private Vec3 chargeDir = Vec3.ZERO;
+    private Vec3 chargeCenter = Vec3.ZERO;
+    private final java.util.Set<Integer> chargeHit = new java.util.HashSet<>();
+    /** Côté client : temps (ticks) depuis le début de l'action en cours, pour les poses d'attaque. */
+    private int clientStateTicks;
+    private int lastSerial = -1;
+    /** Côté client : vol stationnaire (en l'air sans avancer, ou en montant sur place). */
+    public boolean hovering;
+    /** Côté client : bout des ailes-réacteurs tel qu'il est dessiné (rempli par le rendu), [0] gauche, [1] droite. */
+    public final Vec3[] hoverTips = new Vec3[2];
+    public int hoverTipsTick = -100;
 
     // ---- chevauchée
     /** Touches du cavalier (remplies côté client par AstrevoreClient) : monter, réacteurs à fond. */
@@ -175,7 +221,10 @@ public class Astrevore extends Monster implements GeoEntity {
     public float rollO;
 
     // ---- côté client : pattes posées sur le terrain (lissées entre les images)
-    public final float[] legOffsets = new float[4];
+    /** Côté client, pour le rendu des pattes : corps penché/monté selon le terrain, pieds, marche. */
+    public float fitPitch, fitRoll, fitOffset, zMid, groundBlend, soleAvgY;
+    public final float[][] soleNeutral = { { 0.31F, 0.1F }, { -0.31F, 0.1F }, { 0.28F, -1.08F }, { -0.28F, -1.08F } };
+    public float walkDist, walkDistO, walkAmount, walkAmountO;
 
     public Astrevore(EntityType<? extends Astrevore> type, Level level) {
         super(type, level);
@@ -201,6 +250,8 @@ public class Astrevore extends Monster implements GeoEntity {
         builder.define(STATE, STATE_IDLE);
         builder.define(FLYING, false);
         builder.define(ENRAGED, false);
+        builder.define(SERIAL, 0);
+        builder.define(CLAW_LEFT, false);
     }
 
     @Override
@@ -221,8 +272,18 @@ public class Astrevore extends Monster implements GeoEntity {
         return entityData.get(ENRAGED);
     }
 
+    public boolean isClawLeft() {
+        return entityData.get(CLAW_LEFT);
+    }
+
+    /** Côté client : temps écoulé dans l'action en cours (ticks, avec la fraction d'image). */
+    public float stateTime(float partialTick) {
+        return clientStateTicks + partialTick;
+    }
+
     private void setState(int state, int duration) {
         entityData.set(STATE, state);
+        entityData.set(SERIAL, entityData.get(SERIAL) + 1);
         stateTicks = 0;
         stateDuration = duration;
     }
@@ -251,8 +312,11 @@ public class Astrevore extends Monster implements GeoEntity {
             playSound(SoundEvents.ENDER_DRAGON_GROWL, 6F, 0.8F);
             ((ServerLevel) level()).sendParticles(ParticleTypes.FLAME, getX(), getY() + 1.5, getZ(), 120, 2, 1.5, 2, 0.2);
         }
-        if (diveCooldown > 0) {
-            diveCooldown--;
+        if (meleeCooldown > 0) {
+            meleeCooldown--;
+        }
+        if (chargeCooldown > 0) {
+            chargeCooldown--;
         }
         stateTicks++;
         LivingEntity target = getTarget();
@@ -269,24 +333,16 @@ public class Astrevore extends Monster implements GeoEntity {
             return;
         }
         switch (getState()) {
-            case STATE_IDLE -> {
-                takeOff();
-                setState(STATE_HOVER, hoverDuration());
-            }
-            case STATE_HOVER -> hoverStep(target);
-            case STATE_DASH_WINDUP -> dashWindupStep(target);
-            case STATE_DASH -> dashStep();
-            case STATE_SHOOT -> shootStep(target);
-            case STATE_ASCEND -> ascendStep(target);
-            case STATE_MARK -> markStep(target);
-            case STATE_DIVE -> diveStep();
+            case STATE_IDLE -> setState(isFlying() ? STATE_LANDING : STATE_STALK, LANDING_MAX);
+            case STATE_STALK -> stalkStep(target);
+            case STATE_CLAW -> clawStep(target);
+            case STATE_STOMP -> stompStep();
+            case STATE_TAKEOFF -> takeOffStep(target);
+            case STATE_CHARGE -> chargeStep(target);
+            case STATE_LANDING -> landingStep();
             case STATE_RECOVER -> recoverStep();
-            default -> setState(STATE_HOVER, hoverDuration());
+            default -> setState(STATE_STALK, 0);
         }
-    }
-
-    private int hoverDuration() {
-        return (isEnraged() ? 25 : 45) + random.nextInt(30);
     }
 
     private double rage(double normal, double enraged) {
@@ -296,7 +352,6 @@ public class Astrevore extends Monster implements GeoEntity {
     private void takeOff() {
         entityData.set(FLYING, true);
         setNoGravity(true);
-        setDeltaMovement(getDeltaMovement().add(0, 0.6, 0));
         playSound(SoundEvents.ENDER_DRAGON_FLAP, 4F, 0.8F);
     }
 
@@ -317,204 +372,341 @@ public class Astrevore extends Monster implements GeoEntity {
         setXRot(0);
     }
 
-    /** Tourne autour de la cible en hauteur, puis choisit une attaque. */
-    private void hoverStep(LivingEntity target) {
-        orbitAngle += rage(0.03, 0.05);
-        double radius = HOVER_RADIUS + Math.sin(tickCount * 0.05) * 3;
-        Vec3 wanted = target.position().add(Math.cos(orbitAngle) * radius, HOVER_HEIGHT + Math.sin(tickCount * 0.08) * 2,
-                Math.sin(orbitAngle) * radius);
-        steerTowards(wanted, rage(HOVER_SPEED, HOVER_SPEED * 1.35), 0.09);
-        faceTowards(target.position().subtract(position()), 15F);
-        if (stateTicks % 6 == 0) {
-            playSound(SoundEvents.ENDER_DRAGON_FLAP, 1.5F, 1.1F + random.nextFloat() * 0.2F);
-        }
-        if (stateTicks >= stateDuration) {
-            chooseAttack(target);
-        }
+    /** Devant lui (à plat). */
+    private Vec3 forward() {
+        float yaw = getYRot() * Mth.DEG_TO_RAD;
+        return new Vec3(-Mth.sin(yaw), 0, Mth.cos(yaw));
     }
 
-    private void chooseAttack(LivingEntity target) {
-        if (diveCooldown <= 0 && random.nextFloat() < rage(0.4, 0.6)) {
-            playSound(SoundEvents.ENDER_DRAGON_GROWL, 5F, 1.2F);
-            setState(STATE_ASCEND, 40);
+    /** Sa gauche (à plat). */
+    private Vec3 leftSide() {
+        float yaw = getYRot() * Mth.DEG_TO_RAD;
+        return new Vec3(Mth.cos(yaw), 0, Mth.sin(yaw));
+    }
+
+    private void stopWalking() {
+        Vec3 v = getDeltaMovement();
+        setDeltaMovement(v.x * 0.5, v.y, v.z * 0.5);
+    }
+
+    private boolean canHit(LivingEntity e) {
+        return e != this && e.isAlive() && !hasPassenger(e) && !(e instanceof Player p && (p.isCreative() || p.isSpectator()));
+    }
+
+    /** Au sol : marche vers sa cible puis frappe de la patte ou piétine ; de loin, s'envole pour la charger. */
+    private void stalkStep(LivingEntity target) {
+        if (isFlying()) {
+            setState(STATE_LANDING, LANDING_MAX);
             return;
         }
-        if (random.nextBoolean()) {
-            setState(STATE_DASH_WINDUP, DASH_WINDUP);
+        Vec3 to = target.position().subtract(position());
+        Vec3 flat = new Vec3(to.x, 0, to.z);
+        double dist = flat.length();
+        faceTowards(flat, (float) rage(TURN_ON_GROUND, TURN_ON_GROUND * 1.4));
+        setXRot(0);
+        Vec3 fwd = forward();
+        boolean facing = dist < 0.1 || fwd.dot(flat.normalize()) > 0.75;
+        if (dist > MELEE_STOP) {
+            double speed = rage(WALK_SPEED, WALK_SPEED * 1.3) * (facing ? 1 : 0.35);
+            Vec3 v = getDeltaMovement();
+            setDeltaMovement(fwd.x * speed, v.y, fwd.z * speed);
+            if (tickCount % 12 == 0 && onGround()) {
+                playSound(SoundEvents.RAVAGER_STEP, 3F, 0.5F);
+            }
         } else {
-            shotsLeft = isEnraged() ? 5 : 3;
-            setState(STATE_SHOOT, shotsLeft * 10 + 10);
+            stopWalking();
+        }
+        if (dist < CLAW_RANGE && facing && meleeCooldown <= 0 && Math.abs(to.y) < 4) {
+            chooseMelee(target, flat);
+            return;
+        }
+        boolean far = dist > CHARGE_MIN_DISTANCE;
+        boolean stuck = stateTicks > STALK_GIVE_UP; // il n'arrive pas à l'atteindre à pied
+        boolean above = to.y > 5;
+        if (chargeCooldown <= 0 && (far || stuck || above || dist > 10 && random.nextFloat() < 0.01F)) {
+            chargesLeft = isEnraged() ? 2 : 1;
+            startTakeOff(TAKEOFF_TICKS);
         }
     }
 
-    /** Recule légèrement en chargeant ses réacteurs. */
-    private void dashWindupStep(LivingEntity target) {
-        Vec3 toTarget = target.getEyePosition().subtract(position());
-        faceTowards(toTarget, 25F);
-        setDeltaMovement(getDeltaMovement().scale(0.7).add(toTarget.normalize().scale(-0.05)));
-        jetParticles(com.ultracraft.weapon.ModParticles.JET_FLAME.get(), 4, 0.05);
-        if (stateTicks == 1) {
-            playSound(SoundEvents.BLAZE_SHOOT, 4F, 0.5F);
+    private void chooseMelee(LivingEntity target, Vec3 flat) {
+        int around = level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(STOMP_RADIUS * 0.6), this::canHit).size();
+        boolean close = flat.length() < STOMP_PREFERRED || around > 1;
+        if (random.nextFloat() < (close ? 0.6F : 0.25F)) {
+            playSound(SoundEvents.ENDER_DRAGON_GROWL, 4F, 1.1F);
+            setState(STATE_STOMP, STOMP_TICKS);
+        } else {
+            entityData.set(CLAW_LEFT, flat.dot(leftSide()) > 0); // la patte du côté de sa cible
+            clawCombo = isEnraged() ? 1 : 0;
+            setState(STATE_CLAW, CLAW_TICKS);
+        }
+    }
+
+    /** Coup de griffe : patte levée (le signal), puis elle balaie devant lui. */
+    private void clawStep(LivingEntity target) {
+        stopWalking();
+        if (stateTicks < CLAW_HIT) {
+            Vec3 to = target.position().subtract(position());
+            faceTowards(new Vec3(to.x, 0, to.z), 6F);
+            setXRot(0);
+        }
+        if (stateTicks == 2) {
+            playSound(SoundEvents.RAVAGER_ROAR, 3F, 1.3F);
+        }
+        if (stateTicks == CLAW_HIT) {
+            clawHit();
         }
         if (stateTicks >= stateDuration) {
-            dashDir = toTarget.normalize();
-            dashHit = false;
-            playSound(SoundEvents.FIREWORK_ROCKET_LAUNCH, 6F, 0.5F);
-            playSound(SoundEvents.GENERIC_EXPLODE.value(), 2F, 1.6F);
-            setState(STATE_DASH, DASH_TICKS);
-        }
-    }
-
-    /** Poussée des réacteurs : traverse tout sur sa ligne et percute ce qu'il touche. */
-    private void dashStep() {
-        setDeltaMovement(dashDir.scale(rage(DASH_SPEED, DASH_SPEED * 1.2)));
-        faceTowards(dashDir, 90F);
-        jetParticles(com.ultracraft.weapon.ModParticles.JET_FLAME.get(), 6, 0.0);
-        jetParticles(ParticleTypes.LARGE_SMOKE, 2, 0.0);
-        if (!dashHit) {
-            for (LivingEntity e : level().getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(1.5), e -> e != this && e.isAlive())) {
-                e.hurt(damageSources().mobAttack(this), (float) rage(DASH_DAMAGE, DASH_DAMAGE * 1.3));
-                e.knockback(3.0, -dashDir.x, -dashDir.z);
-                e.setDeltaMovement(e.getDeltaMovement().add(0, 0.6, 0));
-                e.hurtMarked = true;
-                dashHit = true;
+            if (clawCombo > 0) {
+                clawCombo--; // enragé : l'autre patte enchaîne
+                entityData.set(CLAW_LEFT, !isClawLeft());
+                setState(STATE_CLAW, CLAW_TICKS);
+            } else {
+                meleeCooldown = (int) rage(MELEE_COOLDOWN, MELEE_COOLDOWN * 0.5);
+                setState(STATE_STALK, 0);
             }
         }
-        if (stateTicks >= stateDuration || horizontalCollision || verticalCollision) {
-            setDeltaMovement(getDeltaMovement().scale(0.3));
-            setState(STATE_HOVER, hoverDuration());
-        }
     }
 
-    /** Orbes d'énergie tirés alternativement depuis chaque aile. */
-    private void shootStep(LivingEntity target) {
-        faceTowards(target.position().subtract(position()), 20F);
-        setDeltaMovement(getDeltaMovement().scale(0.85));
-        if (stateTicks > 8 && stateTicks % 10 == 0 && shotsLeft > 0) {
-            shotsLeft--;
-            Vec3 from = wingTip(shotsLeft % 2 == 0);
-            AstrevoreBolt bolt = new AstrevoreBolt(ModEntities.ASTREVORE_BOLT.get(), level());
-            bolt.setOwner(this);
-            bolt.setPos(from);
-            bolt.setTarget(target);
-            Vec3 aim = target.getEyePosition().subtract(from).normalize();
-            bolt.shoot(aim.x, aim.y, aim.z, (float) rage(0.9, 1.15), 2F);
-            level().addFreshEntity(bolt);
-            playSound(SoundEvents.BLAZE_SHOOT, 3F, 1.4F);
+    private void clawHit() {
+        Vec3 fwd = forward();
+        Vec3 side = leftSide().scale(isClawLeft() ? 1 : -1);
+        Vec3 center = position().add(fwd.scale(CLAW_REACH * 0.55));
+        AABB zone = new AABB(center, center).inflate(CLAW_REACH * 0.6, 3, CLAW_REACH * 0.6).move(0, 1.5, 0);
+        for (LivingEntity e : level().getEntitiesOfClass(LivingEntity.class, zone, this::canHit)) {
+            Vec3 to = e.position().subtract(position());
+            Vec3 flat = new Vec3(to.x, 0, to.z);
+            if (flat.length() > CLAW_REACH || flat.length() > 1 && fwd.dot(flat.normalize()) < 0.1) {
+                continue; // trop loin, ou pas devant lui
+            }
+            e.hurt(damageSources().mobAttack(this), (float) rage(CLAW_DAMAGE, CLAW_DAMAGE * 1.3));
+            Vec3 push = side.scale(-1).add(fwd).normalize().scale(1.8); // balayé vers l'autre côté
+            e.setDeltaMovement(push.x, 0.5, push.z);
+            e.hurtMarked = true;
         }
-        if (stateTicks >= stateDuration) {
-            setState(STATE_HOVER, hoverDuration());
-        }
-    }
-
-    /** Monte en flèche vers le ciel. */
-    private void ascendStep(LivingEntity target) {
-        double topY = target.getY() + ASCEND_HEIGHT;
-        setDeltaMovement(getDeltaMovement().multiply(0.8, 0, 0.8).add(0, 1.4, 0));
-        setXRot(-80F);
-        jetParticles(com.ultracraft.weapon.ModParticles.JET_FLAME.get(), 8, 0.0);
-        if (stateTicks == 1) {
-            playSound(SoundEvents.FIREWORK_ROCKET_LAUNCH, 8F, 0.4F);
-        }
-        if (getY() >= topY || stateTicks >= stateDuration) {
-            setDeltaMovement(Vec3.ZERO);
-            diveTarget = groundUnder(target.position());
-            setState(STATE_MARK, MARK_TICKS);
-        }
-    }
-
-    /** Là-haut : une marque rouge suit la cible au sol, puis se fige juste avant l'impact. */
-    private void markStep(LivingEntity target) {
-        setDeltaMovement(Vec3.ZERO);
-        if (stateTicks < MARK_TICKS - MARK_LOCK) {
-            diveTarget = groundUnder(target.position());
-        } else if (stateTicks == MARK_TICKS - MARK_LOCK) {
-            playSound(SoundEvents.BEACON_ACTIVATE, 4F, 2F);
-            level().playSound(null, diveTarget.x, diveTarget.y, diveTarget.z, SoundEvents.BEACON_ACTIVATE, SoundSource.HOSTILE, 4F, 2F);
-        }
-        faceTowards(diveTarget.subtract(position()), 30F);
-        setXRot(80F);
         ServerLevel server = (ServerLevel) level();
-        double r = 3.5 * (1.0 - stateTicks / (double) MARK_TICKS) + 1.0;
-        for (int i = 0; i < 16; i++) {
-            double a = (Math.PI * 2 * i) / 16 + tickCount * 0.1;
-            server.sendParticles(RED_DUST, diveTarget.x + Math.cos(a) * r, diveTarget.y + 0.1, diveTarget.z + Math.sin(a) * r, 1, 0, 0, 0, 0);
+        for (int i = 0; i <= 8; i++) {
+            double a = Math.PI * i / 8; // arc de la patte qui balaie, d'un côté à l'autre
+            Vec3 p = position().add(side.scale(Math.cos(a) * 4.5)).add(fwd.scale(2 + Math.sin(a) * 4.5));
+            server.sendParticles(ParticleTypes.SWEEP_ATTACK, p.x, getY() + 1.2, p.z, 1, 0, 0, 0, 0);
         }
-        server.sendParticles(ParticleTypes.END_ROD, diveTarget.x, diveTarget.y + 0.2, diveTarget.z, 2, 0.1, 0.3, 0.1, 0.02);
+        playSound(SoundEvents.PLAYER_ATTACK_SWEEP, 4F, 0.5F);
+        playSound(SoundEvents.RAVAGER_ATTACK, 4F, 0.7F);
+    }
+
+    /** Se cabre, puis écrase le sol : onde de choc autour de ses pattes avant (on l'évite en sautant). */
+    private void stompStep() {
+        stopWalking();
+        if (stateTicks == 4) {
+            playSound(SoundEvents.RAVAGER_ROAR, 5F, 0.6F);
+        }
+        if (stateTicks == STOMP_HIT) {
+            stompHit();
+        }
+        if (stateTicks > STOMP_HIT && stateTicks <= STOMP_HIT + 8) {
+            stompRing((stateTicks - STOMP_HIT) / 8.0);
+        }
         if (stateTicks >= stateDuration) {
-            playSound(SoundEvents.GENERIC_EXPLODE.value(), 6F, 0.5F);
-            setState(STATE_DIVE, 80);
+            meleeCooldown = (int) rage(MELEE_COOLDOWN, MELEE_COOLDOWN * 0.5);
+            setState(STATE_STALK, 0);
         }
     }
 
-    /** Le piqué : fonce sur la marque et explose à l'impact. */
-    private void diveStep() {
-        Vec3 toMark = diveTarget.subtract(position());
-        setDeltaMovement(toMark.normalize().scale(rage(DIVE_SPEED, DIVE_SPEED * 1.15)));
-        faceTowards(toMark, 90F);
-        jetParticles(com.ultracraft.weapon.ModParticles.JET_FLAME.get(), 10, 0.0);
-        jetParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, 1, 0.0);
-        if (toMark.length() < DIVE_SPEED + 1 || onGround() || verticalCollision || stateTicks >= stateDuration) {
-            Vec3 at = toMark.length() < DIVE_SPEED + 1 ? diveTarget : position();
-            setPos(at.x, at.y, at.z);
-            setDeltaMovement(Vec3.ZERO);
-            level().explode(this, at.x, at.y + 0.5, at.z, (float) rage(DIVE_EXPLOSION, DIVE_EXPLOSION * 1.25),
-                    Level.ExplosionInteraction.NONE);
-            ServerLevel server = (ServerLevel) level();
-            for (int i = 0; i < 48; i++) {
-                double a = (Math.PI * 2 * i) / 48;
-                server.sendParticles(ParticleTypes.FLAME, at.x, at.y + 0.3, at.z, 0, Math.cos(a), 0.05, Math.sin(a), 0.8);
-                server.sendParticles(ParticleTypes.LARGE_SMOKE, at.x, at.y + 0.3, at.z, 0, Math.cos(a), 0.1, Math.sin(a), 0.5);
+    private Vec3 stompCenter() {
+        return position().add(forward().scale(2.0));
+    }
+
+    private void stompHit() {
+        Vec3 c = stompCenter();
+        double radius = rage(STOMP_RADIUS, STOMP_RADIUS * 1.3);
+        AABB zone = new AABB(c, c).inflate(radius, 3, radius);
+        for (LivingEntity e : level().getEntitiesOfClass(LivingEntity.class, zone, this::canHit)) {
+            Vec3 away = e.position().subtract(c);
+            double d = new Vec3(away.x, 0, away.z).length();
+            if (d > radius || !e.onGround() && e.getY() > getY() + 1.0) {
+                continue; // trop loin, ou en l'air : il a sauté par-dessus
             }
-            server.sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y + 1, at.z, 1, 0, 0, 0, 0);
-            diveCooldown = (int) rage(DIVE_COOLDOWN, DIVE_COOLDOWN * 0.6);
+            float k = (float) (1 - d / radius * 0.5);
+            e.hurt(damageSources().mobAttack(this), (float) rage(STOMP_DAMAGE, STOMP_DAMAGE * 1.3) * k);
+            Vec3 push = d > 0.1 ? new Vec3(away.x, 0, away.z).normalize().scale(1.2 * k) : Vec3.ZERO;
+            e.setDeltaMovement(push.x, 0.8 * k, push.z);
+            e.hurtMarked = true;
+        }
+        ServerLevel server = (ServerLevel) level();
+        server.sendParticles(ParticleTypes.EXPLOSION, c.x, getY() + 0.5, c.z, 3, 1, 0.3, 1, 0);
+        playSound(SoundEvents.GENERIC_EXPLODE.value(), 5F, 0.6F);
+        playSound(SoundEvents.ANVIL_LAND, 3F, 0.5F);
+    }
+
+    /** Onde de choc qui s'élargit au ras du sol (t de 0 à 1). */
+    private void stompRing(double t) {
+        Vec3 c = stompCenter();
+        double r = 1 + t * rage(STOMP_RADIUS, STOMP_RADIUS * 1.3);
+        net.minecraft.world.level.block.state.BlockState ground = level().getBlockState(
+                net.minecraft.core.BlockPos.containing(c.x, getY() - 0.5, c.z));
+        if (ground.isAir()) {
+            ground = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        }
+        net.minecraft.core.particles.BlockParticleOption dust =
+                new net.minecraft.core.particles.BlockParticleOption(ParticleTypes.BLOCK, ground);
+        ServerLevel server = (ServerLevel) level();
+        int n = (int) (12 + r * 4);
+        for (int i = 0; i < n; i++) {
+            double a = Math.PI * 2 * i / n;
+            double x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+            server.sendParticles(dust, x, getY() + 0.1, z, 2, 0.2, 0.1, 0.2, 0.15);
+            if (i % 3 == 0) {
+                server.sendParticles(ParticleTypes.CLOUD, x, getY() + 0.2, z, 1, 0.1, 0.05, 0.1, 0.02);
+            }
+        }
+    }
+
+    private void startTakeOff(int duration) {
+        takeOff();
+        setState(STATE_TAKEOFF, duration);
+        playSound(SoundEvents.BLAZE_SHOOT, 4F, 0.5F);
+    }
+
+    /** S'envole un peu au-dessus de sa cible en la visant, réacteurs qui chauffent : le signal de la charge. */
+    private void takeOffStep(LivingEntity target) {
+        Vec3 aim = target.getBoundingBox().getCenter().subtract(getBoundingBox().getCenter());
+        double wantedY = Math.max(target.getY(), groundUnder(position()).y) + TAKEOFF_HEIGHT;
+        Vec3 v = getDeltaMovement().scale(0.8);
+        setDeltaMovement(v.x, Mth.clamp((wantedY - getY()) * 0.15, -0.3, 0.9), v.z);
+        faceTowards(aim, 14F);
+        if (stateTicks % 5 == 0) {
+            playSound(SoundEvents.ENDER_DRAGON_FLAP, 3F, 0.9F);
+        }
+        if (stateTicks >= stateDuration) {
+            // vise où sa cible sera (un peu d'avance) et fonce tout droit, sans plus tourner
+            Vec3 lead = aim.add(target.getDeltaMovement().multiply(1, 0, 1).scale(6));
+            Vec3 dir = lead.normalize();
+            chargeDir = new Vec3(dir.x, Mth.clamp(dir.y, -0.6, 0.4), dir.z).normalize();
+            chargeHit.clear();
+            playSound(SoundEvents.FIREWORK_ROCKET_LAUNCH, 6F, 0.5F);
+            playSound(SoundEvents.GENERIC_EXPLODE.value(), 3F, 1.6F);
+            Vec3 back = getBoundingBox().getCenter().subtract(chargeDir.scale(4));
+            ((ServerLevel) level()).sendParticles(ParticleTypes.EXPLOSION, back.x, back.y, back.z, 2, 0.5, 0.5, 0.5, 0);
+            setState(STATE_CHARGE, CHARGE_MAX_TICKS);
+        }
+    }
+
+    /** La charge : ligne droite, très vite ; percute tout ce qu'il traverse, jusqu'à dépasser sa cible. */
+    private void chargeStep(LivingEntity target) {
+        if (stateTicks > 1 && (horizontalCollision || verticalCollision && chargeDir.y < -0.1)) {
+            crash();
+            return;
+        }
+        setDeltaMovement(chargeDir.scale(rage(CHARGE_SPEED, CHARGE_SPEED * 1.15)));
+        faceTowards(chargeDir, 90F);
+        jetParticles(com.ultracraft.weapon.ModParticles.JET_FLAME.get(), 8, 0.0);
+        jetParticles(ParticleTypes.LARGE_SMOKE, 2, 0.0);
+        AABB sweep = getBoundingBox().inflate(1.5).expandTowards(getDeltaMovement());
+        for (LivingEntity e : level().getEntitiesOfClass(LivingEntity.class, sweep, e -> canHit(e) && !chargeHit.contains(e.getId()))) {
+            chargeHit.add(e.getId());
+            e.hurt(damageSources().mobAttack(this), (float) rage(CHARGE_DAMAGE, CHARGE_DAMAGE * 1.3));
+            Vec3 push = new Vec3(chargeDir.x, 0, chargeDir.z).normalize().scale(2.5);
+            e.setDeltaMovement(push.x, 0.9, push.z);
+            e.hurtMarked = true;
+            playSound(SoundEvents.GENERIC_EXPLODE.value(), 3F, 1.3F);
+        }
+        double ahead = target.getBoundingBox().getCenter().subtract(getBoundingBox().getCenter()).dot(chargeDir);
+        if (ahead < -CHARGE_OVERSHOOT || stateTicks >= stateDuration) {
+            endCharge();
+        }
+    }
+
+    /** Fin de la charge en l'air : enragé il fait demi-tour et recharge, sinon il se pose. */
+    private void endCharge() {
+        chargesLeft--;
+        if (chargesLeft > 0) {
+            startTakeOff(TAKEOFF_CHAIN);
+            return;
+        }
+        chargeCooldown = (int) rage(CHARGE_COOLDOWN, CHARGE_COOLDOWN * 0.55);
+        pendingRecover = RECOVER_TICKS;
+        setState(STATE_LANDING, LANDING_MAX);
+    }
+
+    /** Charge finie dans un mur ou le sol : explosion (sans casser de blocs), puis sonné au sol. */
+    private void crash() {
+        Vec3 at = getBoundingBox().getCenter().add(chargeDir.scale(3));
+        level().explode(this, at.x, at.y, at.z, (float) rage(CRASH_EXPLOSION, CRASH_EXPLOSION * 1.25), Level.ExplosionInteraction.NONE);
+        ((ServerLevel) level()).sendParticles(ParticleTypes.EXPLOSION_EMITTER, at.x, at.y, at.z, 1, 0, 0, 0, 0);
+        playSound(SoundEvents.ENDER_DRAGON_HURT, 5F, 0.7F);
+        setDeltaMovement(chargeDir.scale(-0.4).add(0, 0.2, 0));
+        chargesLeft = 0;
+        chargeCooldown = (int) rage(CHARGE_COOLDOWN, CHARGE_COOLDOWN * 0.55);
+        land();
+        setXRot(0);
+        setState(STATE_RECOVER, CRASH_STUN);
+    }
+
+    /** Freine en planant et redescend se poser. */
+    private void landingStep() {
+        Vec3 v = getDeltaMovement();
+        setDeltaMovement(v.x * 0.88, Math.max(v.y - 0.08, -1.2), v.z * 0.88);
+        Vec3 flat = new Vec3(v.x, 0, v.z);
+        if (flat.lengthSqr() > 1e-3) {
+            faceTowards(flat, 6F);
+        }
+        setXRot(Mth.approachDegrees(getXRot(), 0F, 6F));
+        if (stateTicks % 6 == 0) {
+            playSound(SoundEvents.ENDER_DRAGON_FLAP, 2F, 1.0F);
+        }
+        if (onGround() || stateTicks >= stateDuration) {
             land();
             setXRot(0);
-            setState(STATE_RECOVER, RECOVER_TICKS);
+            if (onGround()) {
+                playSound(SoundEvents.RAVAGER_STEP, 5F, 0.4F);
+                ((ServerLevel) level()).sendParticles(ParticleTypes.CLOUD, getX(), getY() + 0.2, getZ(), 30, 3, 0.1, 3, 0.05);
+            }
+            setState(STATE_RECOVER, pendingRecover);
+            pendingRecover = RECOVER_TICKS;
         }
     }
 
-    /** Dégâts d'un parry de sa charge ou de son piqué, et vitesse à laquelle il est renvoyé. */
+    /** Immobile un moment au sol : c'est le moment de le frapper. */
+    private void recoverStep() {
+        stopWalking();
+        setXRot(0);
+        if (stateTicks >= stateDuration) {
+            setState(isFlying() ? STATE_LANDING : STATE_STALK, LANDING_MAX);
+        }
+    }
+
+    /** Dégâts d'un parry de sa charge, vitesse à laquelle il est renvoyé, et temps sonné. */
     private static final float PARRY_DAMAGE = 30F;
     private static final double PARRY_KNOCKBACK = 1.6;
-    private static final int PARRY_STUN = 50;
+    private static final int PARRY_STUN = 60;
 
-    /** Il fonce sur ce joueur (charge de réacteurs ou piqué) : V1 peut le parry d'un coup de poing. */
+    /** Il charge sur ce joueur : V1 peut le parry d'un coup de poing. */
     public boolean canBeParriedBy(Player player) {
-        int state = getState();
-        if (isVehicle() || (state != STATE_DASH && state != STATE_DIVE)) {
+        if (isVehicle() || getState() != STATE_CHARGE) {
             return false;
         }
         Vec3 toPlayer = player.position().subtract(position());
         return getDeltaMovement().dot(toPlayer) > 0; // il vient vers lui
     }
 
-    /** Parry : sa charge est stoppée net, il est renvoyé où vise le joueur, blessé et sonné un moment. */
+    /** Parry : sa charge est stoppée net, il est renvoyé où vise le joueur, blessé, retombe et reste sonné. */
     public void parry(Player player, Vec3 look) {
-        dashHit = true;
+        chargeHit.add(player.getId());
+        chargesLeft = 0;
+        chargeCooldown = (int) rage(CHARGE_COOLDOWN, CHARGE_COOLDOWN * 0.55);
         hurt(damageSources().playerAttack(player), PARRY_DAMAGE);
         setDeltaMovement(look.scale(PARRY_KNOCKBACK).add(0, 0.6, 0));
         hasImpulse = true;
         hurtMarked = true;
-        entityData.set(FLYING, true);
-        setNoGravity(true);
         setXRot(-30F);
-        setState(STATE_HOVER, PARRY_STUN);
+        pendingRecover = PARRY_STUN;
+        setState(STATE_LANDING, LANDING_MAX);
         ServerLevel server = (ServerLevel) level();
         Vec3 c = getBoundingBox().getCenter();
         server.sendParticles(ParticleTypes.CRIT, c.x, c.y, c.z, 60, 2, 1.5, 2, 0.8);
         server.sendParticles(ParticleTypes.EXPLOSION, c.x, c.y, c.z, 4, 1.5, 1, 1.5, 0);
         playSound(SoundEvents.ANVIL_LAND, 4F, 0.6F);
         playSound(SoundEvents.ENDER_DRAGON_HURT, 5F, 0.8F);
-    }
-
-    /** Planté au sol après l'impact : c'est le moment de le frapper. */
-    private void recoverStep() {
-        setXRot(0);
-        if (stateTicks >= stateDuration) {
-            takeOff();
-            setState(STATE_HOVER, hoverDuration());
-        }
     }
 
     // ------------------------------------------------------------------ outils de mouvement
@@ -551,6 +743,48 @@ public class Astrevore extends Monster implements GeoEntity {
         float yaw = yBodyRot * Mth.DEG_TO_RAD;
         double cos = Mth.cos(yaw), sin = Mth.sin(yaw);
         return position().add(side * cos - back * sin, up, side * sin + back * cos);
+    }
+
+    /**
+     * Vol stationnaire : les ailes-réacteurs sont tournées vers le bas, les flammes partent vers le bas depuis
+     * le bout des ailes tel qu'il est dessiné ; près du sol, le souffle soulève de la poussière.
+     */
+    private void hoverJets() {
+        Vec3 v = getDeltaMovement();
+        float yaw = yBodyRot * Mth.DEG_TO_RAD;
+        Vec3 side = new Vec3(Mth.cos(yaw), 0, Mth.sin(yaw));
+        Vec3 fwd = new Vec3(-Mth.sin(yaw), 0, Mth.cos(yaw));
+        double r = NOZZLE_RING / 16.0 * MODEL_SCALE;
+        for (Vec3 tip : hoverTips) {
+            if (tip == null) {
+                continue;
+            }
+            for (int n = 0; n < 4; n++) {
+                Vec3 p = tip;
+                if (n > 0) {
+                    double a = Math.PI / 2 + (n - 1) * (Math.PI * 2 / 3); // triangle autour du bout de l'aile
+                    p = tip.add(side.scale(Math.cos(a) * r)).add(fwd.scale(Math.sin(a) * r));
+                }
+                for (int i = 0; i < 2; i++) {
+                    level().addParticle(com.ultracraft.weapon.ModParticles.JET_FLAME.get(), p.x, p.y, p.z,
+                            v.x * 0.5 + (random.nextDouble() - 0.5) * 0.08,
+                            -0.7 - random.nextDouble() * 0.3 + Math.min(0, v.y),
+                            v.z * 0.5 + (random.nextDouble() - 0.5) * 0.08);
+                }
+            }
+            if (tickCount % 2 == 0) {
+                int ground = level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
+                        Mth.floor(tip.x), Mth.floor(tip.z));
+                double h = tip.y - ground;
+                if (h > 0 && h < 8) {
+                    for (int i = 0; i < 4; i++) {
+                        double a = random.nextDouble() * Math.PI * 2;
+                        double s = 0.25 + (8 - h) * 0.04;
+                        level().addParticle(ParticleTypes.CLOUD, tip.x, ground + 0.15, tip.z, Math.cos(a) * s, 0.02, Math.sin(a) * s);
+                    }
+                }
+            }
+        }
     }
 
     /** Écart (unités Blockbench) des 3 réacteurs disposés en triangle autour de celui du bout de l'aile. */
@@ -611,6 +845,30 @@ public class Astrevore extends Monster implements GeoEntity {
     public void tick() {
         super.tick();
         if (level().isClientSide) {
+            int serial = entityData.get(SERIAL);
+            if (serial != lastSerial) {
+                lastSerial = serial;
+                clientStateTicks = 0;
+            } else {
+                clientStateTicks++;
+            }
+            // marche : distance parcourue au sol (fait avancer le cycle des pattes, sans qu'elles glissent)
+            double moved = Math.sqrt((getX() - xo) * (getX() - xo) + (getZ() - zo) * (getZ() - zo));
+            walkDistO = walkDist;
+            walkAmountO = walkAmount;
+            if (!isFlying()) {
+                walkDist += (float) moved;
+            }
+            walkAmount += ((!isFlying() && moved > 0.03 ? 1F : 0F) - walkAmount) * 0.2F;
+            // vol stationnaire : presque pas d'avancée (un peu d'écart entre l'entrée et la sortie, pour ne pas clignoter)
+            double flat = Math.sqrt((getX() - xo) * (getX() - xo) + (getZ() - zo) * (getZ() - zo));
+            if (!isFlying()) {
+                hovering = false;
+            } else if (getState() == STATE_TAKEOFF && !isVehicle()) {
+                hovering = true;
+            } else if (hovering ? flat > 0.4 : flat < 0.2) {
+                hovering = !hovering;
+            }
             // il penche dans les virages, d'autant plus qu'il tourne vite
             rollO = roll;
             float turn = Mth.wrapDegrees(yBodyRot - yBodyRotO);
@@ -629,6 +887,10 @@ public class Astrevore extends Monster implements GeoEntity {
      */
     private void jetTrail() {
         if (!isFlying()) {
+            return;
+        }
+        if (hovering && hoverTips[0] != null && hoverTipsTick >= tickCount - 2) {
+            hoverJets();
             return;
         }
         Vec3 v = getDeltaMovement();
@@ -903,7 +1165,7 @@ public class Astrevore extends Monster implements GeoEntity {
         }
         if (isFlying()) {
             move(MoverType.SELF, getDeltaMovement());
-            if (getState() == STATE_HOVER || getState() == STATE_IDLE) {
+            if (getState() == STATE_IDLE) {
                 setDeltaMovement(getDeltaMovement().scale(0.94));
             }
             calculateEntityAnimation(true);
@@ -987,12 +1249,14 @@ public class Astrevore extends Monster implements GeoEntity {
     // ------------------------------------------------------------------ animations (GeckoLib)
     public static final RawAnimation IDLE = RawAnimation.begin().thenLoop("animation.astrevore.idle");
     public static final RawAnimation FLY = RawAnimation.begin().thenLoop("animation.astrevore.fly");
+    /** Vol stationnaire : ailes-réacteurs tournées vers le bas. */
+    public static final RawAnimation HOVER = RawAnimation.begin().thenLoop("animation.astrevore.fly_ups");
 
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
         controllers.add(new AnimationController<>(this, "main", 8, state -> {
-            state.getController().setAnimationSpeed(getState() == STATE_DASH || getState() == STATE_ASCEND ? 2.0 : 1.0);
-            return state.setAndContinue(isFlying() ? FLY : IDLE);
+            state.getController().setAnimationSpeed(getState() == STATE_CHARGE ? 2.0 : getState() == STATE_TAKEOFF ? 1.5 : 1.0);
+            return state.setAndContinue(isFlying() ? (hovering ? HOVER : FLY) : IDLE);
         }));
     }
 
