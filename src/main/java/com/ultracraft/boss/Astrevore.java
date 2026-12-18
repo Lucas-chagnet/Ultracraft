@@ -485,10 +485,15 @@ public class Astrevore extends Monster implements GeoEntity {
             e.hurtMarked = true;
         }
         ServerLevel server = (ServerLevel) level();
-        for (int i = 0; i <= 8; i++) {
-            double a = Math.PI * i / 8; // arc de la patte qui balaie, d'un côté à l'autre
-            Vec3 p = position().add(side.scale(Math.cos(a) * 4.5)).add(fwd.scale(2 + Math.sin(a) * 4.5));
-            server.sendParticles(ParticleTypes.SWEEP_ATTACK, p.x, getY() + 1.2, p.z, 1, 0, 0, 0, 0);
+        // griffure brûlante (trois coups presque parallèles) dressée devant lui, et étincelles arrachées le long de l'arc
+        Vec3 slash = position().add(fwd.scale(4)).add(side.scale(0.8));
+        server.sendParticles(com.ultracraft.weapon.ModParticles.CLAW_SLASH.get(), slash.x, getY() + 3.0, slash.z, 0,
+                fwd.x, isClawLeft() ? 1 : -1, fwd.z, 1.0);
+        for (int i = 0; i <= 10; i++) {
+            double a = Math.PI * i / 10; // arc de la patte qui balaie, d'un côté à l'autre
+            Vec3 p = position().add(side.scale(Math.cos(a) * 4)).add(fwd.scale(1.5 + Math.sin(a) * 3.5));
+            Vec3 v = side.scale(-0.35).add(fwd.scale(0.2)).add(0, 0.25, 0);
+            server.sendParticles(com.ultracraft.weapon.ModParticles.METEOR_EMBER.get(), p.x, getY() + 1.4, p.z, 0, v.x, v.y, v.z, 1.0);
         }
         playSound(SoundEvents.PLAYER_ATTACK_SWEEP, 4F, 0.5F);
         playSound(SoundEvents.RAVAGER_ATTACK, 4F, 0.7F);
@@ -533,7 +538,14 @@ public class Astrevore extends Monster implements GeoEntity {
             e.hurtMarked = true;
         }
         ServerLevel server = (ServerLevel) level();
-        server.sendParticles(ParticleTypes.EXPLOSION, c.x, getY() + 0.5, c.z, 3, 1, 0.3, 1, 0);
+        // onde de choc à plat sur le sol, éclats de roche projetés, nuage de poussière sous les pattes
+        server.sendParticles(com.ultracraft.weapon.ModParticles.STOMP_WAVE.get(), c.x, getY() + 0.12, c.z, 0, radius, 0, 0, 1.0);
+        for (int i = 0; i < 36; i++) {
+            double a = random.nextDouble() * Math.PI * 2, s = 0.15 + random.nextDouble() * 0.35;
+            server.sendParticles(com.ultracraft.weapon.ModParticles.STOMP_DEBRIS.get(), c.x + Math.cos(a) * 1.5, getY() + 0.3,
+                    c.z + Math.sin(a) * 1.5, 0, Math.cos(a) * s, 0.45 + random.nextDouble() * 0.45, Math.sin(a) * s, 1.0);
+        }
+        server.sendParticles(com.ultracraft.weapon.ModParticles.STOMP_DUST.get(), c.x, getY() + 0.5, c.z, 8, 1.5, 0.2, 1.5, 0.05);
         playSound(SoundEvents.GENERIC_EXPLODE.value(), 5F, 0.6F);
         playSound(SoundEvents.ANVIL_LAND, 3F, 0.5F);
     }
@@ -542,22 +554,14 @@ public class Astrevore extends Monster implements GeoEntity {
     private void stompRing(double t) {
         Vec3 c = stompCenter();
         double r = 1 + t * rage(STOMP_RADIUS, STOMP_RADIUS * 1.3);
-        net.minecraft.world.level.block.state.BlockState ground = level().getBlockState(
-                net.minecraft.core.BlockPos.containing(c.x, getY() - 0.5, c.z));
-        if (ground.isAir()) {
-            ground = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
-        }
-        net.minecraft.core.particles.BlockParticleOption dust =
-                new net.minecraft.core.particles.BlockParticleOption(ParticleTypes.BLOCK, ground);
         ServerLevel server = (ServerLevel) level();
-        int n = (int) (12 + r * 4);
+        int n = (int) (3 + r * 0.7);
         for (int i = 0; i < n; i++) {
-            double a = Math.PI * 2 * i / n;
+            double a = Math.PI * 2 * (i + random.nextDouble() * 0.5) / n;
             double x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
-            server.sendParticles(dust, x, getY() + 0.1, z, 2, 0.2, 0.1, 0.2, 0.15);
-            if (i % 3 == 0) {
-                server.sendParticles(ParticleTypes.CLOUD, x, getY() + 0.2, z, 1, 0.1, 0.05, 0.1, 0.02);
-            }
+            // poussière soulevée par le front de l'onde, poussée vers l'extérieur
+            server.sendParticles(com.ultracraft.weapon.ModParticles.STOMP_DUST.get(), x, getY() + 0.3, z, 0,
+                    Math.cos(a) * 0.12, 0.03, Math.sin(a) * 0.12, 1.0);
         }
     }
 

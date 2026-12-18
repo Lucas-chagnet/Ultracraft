@@ -1,0 +1,14 @@
+{
+  "structures": [
+    {
+      "structure": "ultracraft:astrevore_spire",
+      "weight": 1
+    }
+  ],
+  "placement": {
+    "type": "minecraft:random_spread",
+    "spacing": 312,
+    "separation": 200,
+    "salt": 718293645
+  }
+}

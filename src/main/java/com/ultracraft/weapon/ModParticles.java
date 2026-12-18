@@ -30,6 +30,16 @@ public final class ModParticles {
     public static final Supplier<SimpleParticleType> METEOR_RING = PARTICLE_TYPES.register(
             "meteor_ring", () -> new SimpleParticleType(false));
 
+    /** Attaques au sol de l'Astrévore : griffure, onde de choc au sol, poussière, éclats de roche. */
+    public static final Supplier<SimpleParticleType> CLAW_SLASH = PARTICLE_TYPES.register(
+            "claw_slash", () -> new SimpleParticleType(true));
+    public static final Supplier<SimpleParticleType> STOMP_WAVE = PARTICLE_TYPES.register(
+            "stomp_wave", () -> new SimpleParticleType(true));
+    public static final Supplier<SimpleParticleType> STOMP_DUST = PARTICLE_TYPES.register(
+            "stomp_dust", () -> new SimpleParticleType(false));
+    public static final Supplier<SimpleParticleType> STOMP_DEBRIS = PARTICLE_TYPES.register(
+            "stomp_debris", () -> new SimpleParticleType(false));
+
     private ModParticles() {
     }
 }
