@@ -58,6 +58,10 @@ public class Ultracraft {
     public static final DeferredItem<net.neoforged.neoforge.common.DeferredSpawnEggItem> ASTREVORE_SPAWN_EGG = ITEMS.register("astrevore_spawn_egg",
             () -> new net.neoforged.neoforge.common.DeferredSpawnEggItem(com.ultracraft.weapon.ModEntities.ASTREVORE, 0x2E3340, 0xFF5A1F, new Item.Properties()));
 
+    /** Écaille d'Astrévore : le butin du boss (table de loot entities/astrevore). Résiste au feu et à la lave. */
+    public static final DeferredItem<Item> ASTREVORE_SCALE = ITEMS.registerSimpleItem("astrevore_scale",
+            new Item.Properties().fireResistant().rarity(net.minecraft.world.item.Rarity.EPIC));
+
     // Creates a creative tab with the id "ultracraft:example_tab" for the example item, that is placed after the combat tab
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder()
             .title(Component.translatable("itemGroup.ultracraft")) //The language key for the title of your CreativeModeTab
@@ -65,6 +69,7 @@ public class Ultracraft {
             .icon(() -> EXAMPLE_ITEM.get().getDefaultInstance())
             .displayItems((parameters, output) -> {
                 output.accept(EXAMPLE_ITEM.get());// Add the example item to the tab. For your own tabs, this method is preferred over the event
+                output.accept(ASTREVORE_SCALE.get());
             }).build());
 
     // The constructor for the mod class is the first code that is run when your mod is loaded.
@@ -119,6 +124,9 @@ public class Ultracraft {
         }
         if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) {
             event.accept(ASTREVORE_SPAWN_EGG);
+        }
+        if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
+            event.accept(ASTREVORE_SCALE);
         }
     }
 
