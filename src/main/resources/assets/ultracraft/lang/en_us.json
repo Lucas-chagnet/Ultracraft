@@ -32,5 +32,7 @@
   "entity.ultracraft.astrevore_bolt": "Energy Orb",
   "item.ultracraft.astrevore_spawn_egg": "Astrevore Spawn Egg",
   "item.ultracraft.astrevore_scale": "Astrevore Scale",
+  "item.ultracraft.astrevore_claws": "Astrevore Claws",
+  "item.ultracraft.astrevore_claws.tooltip": "Right click: three claw strikes",
   "key.ultracraft.dragon_shoot": "Astrevore shot (riding)"
 }

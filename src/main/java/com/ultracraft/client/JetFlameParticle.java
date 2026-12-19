@@ -24,8 +24,9 @@ import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
 public class JetFlameParticle extends TextureSheetParticle {
     private final float startSize;
 
+    /** @param scale taille (1 = jet de l'Astrévore ; plus petit, la flamme vit aussi moins longtemps) */
     protected JetFlameParticle(ClientLevel level, double x, double y, double z, double vx, double vy, double vz,
-                               SpriteSet sprites) {
+                               SpriteSet sprites, float scale) {
         super(level, x, y, z, vx, vy, vz);
         xd = vx;
         yd = vy;
@@ -33,8 +34,8 @@ public class JetFlameParticle extends TextureSheetParticle {
         gravity = 0F;
         friction = 0.86F;
         hasPhysics = false;
-        lifetime = 7 + random.nextInt(6);
-        startSize = 0.35F + random.nextFloat() * 0.25F;
+        lifetime = Math.max(3, Math.round((7 + random.nextInt(6)) * (0.5F + 0.5F * scale)));
+        startSize = (0.35F + random.nextFloat() * 0.25F) * scale;
         quadSize = startSize;
         roll = random.nextFloat() * Mth.TWO_PI;
         oRoll = roll;
@@ -61,13 +62,16 @@ public class JetFlameParticle extends TextureSheetParticle {
         return ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT;
     }
 
-    public record Provider(SpriteSet sprites) implements ParticleProvider<SimpleParticleType> {
+    public record Provider(SpriteSet sprites, float scale) implements ParticleProvider<SimpleParticleType> {
         @Override
         public Particle createParticle(SimpleParticleType type, ClientLevel level, double x, double y, double z,
                                        double vx, double vy, double vz) {
-            return new JetFlameParticle(level, x, y, z, vx, vy, vz, sprites);
+            return new JetFlameParticle(level, x, y, z, vx, vy, vz, sprites, scale);
         }
     }
+
+    /** Taille des flammes des griffes d'Astrévore par rapport au jet du dragon. */
+    private static final float CLAW_FLAME_SCALE = 0.28F;
 
     @EventBusSubscriber(modid = Ultracraft.MODID, value = Dist.CLIENT)
     static final class Registration {
@@ -76,7 +80,8 @@ public class JetFlameParticle extends TextureSheetParticle {
 
         @SubscribeEvent
         static void onRegisterProviders(RegisterParticleProvidersEvent event) {
-            event.registerSpriteSet(ModParticles.JET_FLAME.get(), Provider::new);
+            event.registerSpriteSet(ModParticles.JET_FLAME.get(), sprites -> new Provider(sprites, 1F));
+            event.registerSpriteSet(ModParticles.CLAW_FLAME.get(), sprites -> new Provider(sprites, CLAW_FLAME_SCALE));
         }
     }
 }

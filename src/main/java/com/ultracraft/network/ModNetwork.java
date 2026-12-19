@@ -144,5 +144,8 @@ public final class ModNetwork {
                 (payload, context) -> ParryEffects.onParry(payload.entityId()));
         registrar.playToClient(SlideStatePayload.TYPE, SlideStatePayload.STREAM_CODEC,
                 (payload, context) -> V1MovementClient.onRemoteSlide(payload.entityId(), payload.sliding()));
+        // Griffes d'Astrévore : animation des trois coups chez tous les joueurs qui voient celui qui frappe
+        registrar.playToClient(ClawComboPayload.TYPE, ClawComboPayload.STREAM_CODEC,
+                (payload, context) -> com.ultracraft.client.AstrevoreClawsClient.onCombo(payload.entityId(), payload.start()));
     }
 }

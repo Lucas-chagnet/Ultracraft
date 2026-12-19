@@ -23,5 +23,7 @@
   "entity.ultracraft.astrevore_bolt": "Orbe d'énergie",
   "item.ultracraft.astrevore_spawn_egg": "Oeuf d'apparition d'Astrévore",
   "item.ultracraft.astrevore_scale": "Écaille d'Astrévore",
+  "item.ultracraft.astrevore_claws": "Griffes d'Astrévore",
+  "item.ultracraft.astrevore_claws.tooltip": "Clic droit : trois coups de griffe",
   "key.ultracraft.dragon_shoot": "Tir de l'Astrévore (chevauché)"
 }

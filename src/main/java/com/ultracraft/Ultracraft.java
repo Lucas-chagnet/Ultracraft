@@ -62,6 +62,15 @@ public class Ultracraft {
     public static final DeferredItem<Item> ASTREVORE_SCALE = ITEMS.registerSimpleItem("astrevore_scale",
             new Item.Properties().fireResistant().rarity(net.minecraft.world.item.Rarity.EPIC));
 
+    /**
+     * Griffes d'Astrévore (craft : écailles) : une griffe sur chaque main. Clic gauche : coup normal ;
+     * clic droit : trois coups de griffe (animation du joueur, voir {@link com.ultracraft.combat.AstrevoreClaws}).
+     */
+    public static final DeferredItem<com.ultracraft.combat.AstrevoreClawsItem> ASTREVORE_CLAWS = ITEMS.register("astrevore_claws",
+            () -> new com.ultracraft.combat.AstrevoreClawsItem(new Item.Properties().stacksTo(1).fireResistant()
+                    .rarity(net.minecraft.world.item.Rarity.EPIC)
+                    .attributes(com.ultracraft.combat.AstrevoreClawsItem.attributes())));
+
     // Creates a creative tab with the id "ultracraft:example_tab" for the example item, that is placed after the combat tab
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder()
             .title(Component.translatable("itemGroup.ultracraft")) //The language key for the title of your CreativeModeTab
@@ -70,6 +79,7 @@ public class Ultracraft {
             .displayItems((parameters, output) -> {
                 output.accept(EXAMPLE_ITEM.get());// Add the example item to the tab. For your own tabs, this method is preferred over the event
                 output.accept(ASTREVORE_SCALE.get());
+                output.accept(ASTREVORE_CLAWS.get());
             }).build());
 
     // The constructor for the mod class is the first code that is run when your mod is loaded.
@@ -127,6 +137,9 @@ public class Ultracraft {
         }
         if (event.getTabKey() == CreativeModeTabs.INGREDIENTS) {
             event.accept(ASTREVORE_SCALE);
+        }
+        if (event.getTabKey() == CreativeModeTabs.COMBAT) {
+            event.accept(ASTREVORE_CLAWS);
         }
     }
 

@@ -85,13 +85,24 @@ public final class BbModelLoader {
             elements.put(o.get("uuid").getAsString(), o);
         }
 
+        // Blockbench 5 : les groupes (nom, pivot, rotation) sont rangés à part, l'arbre ne garde que leur uuid
+        Map<String, JsonObject> groups = new HashMap<>();
+        if (json.has("groups")) {
+            for (JsonElement g : json.getAsJsonArray("groups")) {
+                JsonObject o = g.getAsJsonObject();
+                if (o.has("uuid")) {
+                    groups.put(o.get("uuid").getAsString(), o);
+                }
+            }
+        }
+
         List<BbModel.Bone> roots = new ArrayList<>();
         List<BbModel.Quad> looseQuads = new ArrayList<>();
         for (JsonElement node : json.getAsJsonArray("outliner")) {
             if (node.isJsonPrimitive()) {
                 addCube(elements.get(node.getAsString()), looseQuads, texW, texH);
             } else {
-                roots.add(readBone(node.getAsJsonObject(), elements, texW, texH));
+                roots.add(readBone(node.getAsJsonObject(), groups, elements, texW, texH));
             }
         }
         if (!looseQuads.isEmpty()) {
@@ -108,17 +119,22 @@ public final class BbModelLoader {
         return new BbModel(roots, animations, texture);
     }
 
-    private static BbModel.Bone readBone(JsonObject group, Map<String, JsonObject> elements, float texW, float texH) {
+    private static BbModel.Bone readBone(JsonObject node, Map<String, JsonObject> groups, Map<String, JsonObject> elements,
+                                         float texW, float texH) {
         List<BbModel.Quad> quads = new ArrayList<>();
         List<BbModel.Bone> children = new ArrayList<>();
-        for (JsonElement child : group.getAsJsonArray("children")) {
+        for (JsonElement child : node.getAsJsonArray("children")) {
             if (child.isJsonPrimitive()) {
                 addCube(elements.get(child.getAsString()), quads, texW, texH);
             } else {
-                children.add(readBone(child.getAsJsonObject(), elements, texW, texH));
+                children.add(readBone(child.getAsJsonObject(), groups, elements, texW, texH));
             }
         }
-        return new BbModel.Bone(group.get("name").getAsString(),
+        JsonObject group = node;
+        if (!node.has("name") && node.has("uuid")) {
+            group = groups.getOrDefault(node.get("uuid").getAsString(), node);
+        }
+        return new BbModel.Bone(group.has("name") ? group.get("name").getAsString() : "",
                 vec(group, "origin"), vec(group, "rotation"), quads, children);
     }
 

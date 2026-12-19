@@ -26,7 +26,7 @@ import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;
  * Particules des attaques au sol de l'Astrévore (images blanches générées, colorées ici) :
  * <ul>
  * <li>SLASH : griffure, 3 coups presque parallèles brûlants, dressés face à la cible, qui se tracent puis s'effacent
- * (vitesse = direction avant x/z, y = +1 patte gauche / -1 patte droite) ;</li>
+ * (vitesse = direction avant x/z, y = +1 patte gauche / -1 patte droite, |y| &lt; 1 pour une griffure plus petite) ;</li>
  * <li>WAVE : onde de choc à plat sur le sol, qui s'élargit jusqu'au rayon donné (vitesse x) ;</li>
  * <li>DUST : nuage de poussière soulevé, qui gonfle et retombe doucement ;</li>
  * <li>DEBRIS : éclats de roche projetés, qui tournent, retombent et rebondissent.</li>
@@ -53,7 +53,8 @@ public class DragonCombatParticle extends TextureSheetParticle {
         switch (kind) {
             case SLASH -> {
                 lifetime = 12;
-                startSize = 3.2F;
+                // |y| = taille (1 = griffure de l'Astrévore, plus petit pour les griffes du joueur)
+                startSize = 3.2F * Mth.clamp((float) Math.abs(vy), 0.1F, 1F);
                 facing = slashFacing(vx, vz);
                 mirrored = vy < 0;
                 xd = yd = zd = 0;

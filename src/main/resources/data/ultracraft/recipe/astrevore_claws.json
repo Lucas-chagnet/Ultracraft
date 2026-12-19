@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "S S",
+    "S S",
+    "I I"
+  ],
+  "key": {
+    "S": { "item": "ultracraft:astrevore_scale" },
+    "I": { "item": "minecraft:iron_ingot" }
+  },
+  "result": {
+    "id": "ultracraft:astrevore_claws",
+    "count": 1
+  }
+}

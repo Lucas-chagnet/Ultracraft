@@ -21,6 +21,9 @@ public final class ModParticles {
     /** Flamme des réacteurs de l'Astrévore (jet des ailes). */
     public static final Supplier<SimpleParticleType> JET_FLAME = PARTICLE_TYPES.register(
             "jet_flame", () -> new SimpleParticleType(false));
+    /** La même flamme en petit, derrière les pointes jaunes des griffes d'Astrévore. */
+    public static final Supplier<SimpleParticleType> CLAW_FLAME = PARTICLE_TYPES.register(
+            "claw_flame", () -> new SimpleParticleType(false));
 
     /** Météorite de l'Astrévore : boule de plasma, braise, onde de choc. */
     public static final Supplier<SimpleParticleType> METEOR_PLASMA = PARTICLE_TYPES.register(

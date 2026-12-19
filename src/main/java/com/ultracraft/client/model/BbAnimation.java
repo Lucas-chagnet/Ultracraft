@@ -27,6 +27,18 @@ public record BbAnimation(float length, boolean loop, Map<String, BoneTrack> tra
 
     /** Comme {@link #apply(BbModel, float, float)} mais sans toucher à l'os {@code skipBone}. */
     public void apply(BbModel model, float seconds, float weight, String skipBone) {
+        apply(model, seconds, weight, skipBone, false);
+    }
+
+    /**
+     * Comme {@link #apply(BbModel, float, float)}, mais plus fluide : chaque passage d'une keyframe
+     * à la suivante démarre et s'arrête en douceur au lieu d'aller à vitesse constante.
+     */
+    public void applySmooth(BbModel model, float seconds, float weight) {
+        apply(model, seconds, weight, null, true);
+    }
+
+    private void apply(BbModel model, float seconds, float weight, String skipBone, boolean smooth) {
         if (weight <= 0) {
             return;
         }
@@ -43,17 +55,17 @@ public record BbAnimation(float length, boolean loop, Map<String, BoneTrack> tra
                 continue;
             }
             BoneTrack track = entry.getValue();
-            if (sample(track.rotation(), t, value)) {
+            if (sample(track.rotation(), t, value, smooth)) {
                 bone.rotation[0] -= value[0] * weight;
                 bone.rotation[1] -= value[1] * weight;
                 bone.rotation[2] += value[2] * weight;
             }
-            if (sample(track.position(), t, value)) {
+            if (sample(track.position(), t, value, smooth)) {
                 bone.offset[0] -= value[0] * weight;
                 bone.offset[1] += value[1] * weight;
                 bone.offset[2] += value[2] * weight;
             }
-            if (sample(track.scale(), t, value)) {
+            if (sample(track.scale(), t, value, smooth)) {
                 // échelle autour du pivot de l'os (1 = taille normale)
                 for (int i = 0; i < 3; i++) {
                     bone.scale[i] *= 1F + (value[i] - 1F) * weight;
@@ -127,6 +139,11 @@ public record BbAnimation(float length, boolean loop, Map<String, BoneTrack> tra
     }
 
     private static boolean sample(List<Keyframe> keys, float t, float[] out) {
+        return sample(keys, t, out, false);
+    }
+
+    /** @param smooth vrai : départ et arrivée en douceur entre deux keyframes (courbe en S) */
+    private static boolean sample(List<Keyframe> keys, float t, float[] out, boolean smooth) {
         if (keys.isEmpty()) {
             return false;
         }
@@ -142,6 +159,9 @@ public record BbAnimation(float length, boolean loop, Map<String, BoneTrack> tra
                     set(out, before);
                 } else {
                     float f = (t - before.time()) / (after.time() - before.time());
+                    if (smooth) {
+                        f = f * f * (3F - 2F * f);
+                    }
                     out[0] = before.x() + (after.x() - before.x()) * f;
                     out[1] = before.y() + (after.y() - before.y()) * f;
                     out[2] = before.z() + (after.z() - before.z()) * f;
