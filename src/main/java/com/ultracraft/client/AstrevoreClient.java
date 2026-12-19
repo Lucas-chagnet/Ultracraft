@@ -165,9 +165,37 @@ public final class AstrevoreClient {
         }
     }
 
+    // ---- on le quitte en vol : on garde son élan et, avec des élytres (ou les ailes d'Astrévore), on plane
+    private static Astrevore lastDragon;
+    private static net.minecraft.world.phys.Vec3 lastDragonVelocity = net.minecraft.world.phys.Vec3.ZERO;
+    private static boolean lastDragonAirborne;
+
+    private static void leaveInFlight(Minecraft mc) {
+        net.minecraft.client.player.LocalPlayer me = mc.player;
+        if (me != null && me.getVehicle() instanceof Astrevore dragon) {
+            lastDragon = dragon;
+            lastDragonVelocity = dragon.getDeltaMovement();
+            lastDragonAirborne = !dragon.onGround();
+            return;
+        }
+        if (lastDragon == null) {
+            return;
+        }
+        lastDragon = null;
+        if (me == null || !lastDragonAirborne || me.onGround() || me.isPassenger()) {
+            return;
+        }
+        me.setDeltaMovement(lastDragonVelocity);
+        if (me.tryToStartFallFlying()) {
+            me.connection.send(new net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket(me,
+                    net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.START_FALL_FLYING));
+        }
+    }
+
     @SubscribeEvent
     static void onClientTick(ClientTickEvent.Pre event) {
         Minecraft mc = Minecraft.getInstance();
+        leaveInFlight(mc);
         boolean riding = mc.player != null && mc.player.getVehicle() instanceof Astrevore;
         // en montant : vue de derrière (caméra éloignée) ; en descendant : on remet la vue d'avant
         if (riding && cameraBeforeRide == null) {

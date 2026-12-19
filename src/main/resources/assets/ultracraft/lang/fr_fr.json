@@ -29,5 +29,10 @@
   "item.ultracraft.astrevore_wings.tooltip": "Vol de l'Astrévore : avancer pousse, reculer freine, saut bat des ailes, sprint allume les réacteurs",
   "key.ultracraft.dragon_shoot": "Tir de l'Astrévore (chevauché)",
   "message.ultracraft.dragon_cruise_on": "Croisière : l'Astrévore avance tout seul (S pour arrêter)",
-  "message.ultracraft.dragon_cruise_off": "Croisière arrêtée"
+  "message.ultracraft.dragon_cruise_off": "Croisière arrêtée",
+  "message.ultracraft.astrevore_subdued": "L'Astrévore est à bout de forces : soigne-le avec une pomme d'or pour devenir son maître",
+  "message.ultracraft.astrevore_tamed": "Tu es maintenant le maître de cet Astrévore ! Mets-lui une selle pour le chevaucher.",
+  "message.ultracraft.astrevore_wild": "Il est sauvage : affaiblis-le jusqu'à 1/9 de sa vie, puis soigne-le avec une pomme d'or",
+  "message.ultracraft.astrevore_needs_saddle": "Il lui faut une selle pour être chevauché",
+  "message.ultracraft.astrevore_not_yours": "Cet Astrévore a déjà un maître"
 }

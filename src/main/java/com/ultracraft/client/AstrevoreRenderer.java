@@ -60,6 +60,7 @@ public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
         super(context, new Model());
         shadowRadius = 5F;
         addRenderLayer(new AutoGlowingGeoLayer<>(this));
+        addRenderLayer(new AstrevoreSaddleLayer(this));
     }
 
     /** Bouts des ailes-réacteurs (unités Blockbench, dans l'os de l'aile au repos ; x pour l'aile gauche). */
@@ -138,6 +139,27 @@ public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
             legs.apply(this, dragon, pt);
             flightPose(dragon, pt);
             attackPose(dragon, pt);
+            subduedPose(dragon, pt);
+        }
+
+        /**
+         * À bout de forces (en attendant qu'on le soigne) : le cou tombe jusqu'au sol, la tête reste à plat,
+         * la gueule entrouverte, la queue traîne, et il respire lentement. Les ailes ne sont pas touchées.
+         */
+        private void subduedPose(Astrevore dragon, float pt) {
+            float k = smooth(Mth.lerp(pt, dragon.subduedO, dragon.subdued));
+            if (k < 0.01F) {
+                return;
+            }
+            float breath = Mth.sin((dragon.tickCount + pt) * 0.06F) * 0.03F;
+            for (int i = 0; i < NECK.length - 1; i++) {
+                getBone(NECK[i]).ifPresent(b -> b.setRotX(b.getRotX() + (0.2F + breath) * k));
+            }
+            getBone("head").ifPresent(b -> b.setRotX(b.getRotX() - 0.35F * k));
+            getBone("jaw").ifPresent(b -> b.setRotX(b.getRotX() + (0.25F + breath * 2) * k));
+            for (String name : TAIL) {
+                getBone(name).ifPresent(b -> b.setRotX(b.getRotX() - 0.05F * k));
+            }
         }
 
         private static final String[] TAIL = { "tail_1", "tail_2", "tail_3", "tail_4", "tail_5", "tail_6" };

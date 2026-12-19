@@ -3,9 +3,19 @@ package com.ultracraft.boss;
 import com.ultracraft.Ultracraft;
 import com.ultracraft.weapon.ModEntities;
 
+import java.util.Optional;
+import java.util.UUID;
+
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -64,6 +74,10 @@ public class Astrevore extends Monster implements GeoEntity {
     public static final int STATE_LANDING = 6;
     /** Immobile au sol (après une charge, un choc ou un parry) : le moment de le frapper. */
     public static final int STATE_RECOVER = 8;
+    /** À bout de forces (1/9 de sa vie, pas encore apprivoisé) : à terre, il ne se bat plus. Le soigner l'apprivoise. */
+    public static final int STATE_SUBDUED = 9;
+    /** Apprivoisé : son maître l'a quitté en vol, il vole à côté de lui (puis se pose près de lui). */
+    public static final int STATE_FOLLOW = 10;
 
     private static final EntityDataAccessor<Integer> STATE =
             SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.INT);
@@ -80,6 +94,11 @@ public class Astrevore extends Monster implements GeoEntity {
     /** Esquives du cavalier : leur nombre x 2 (+1 si vers la droite). Chaque client y lance le tonneau. */
     private static final EntityDataAccessor<Integer> DODGE =
             SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.INT);
+    /** Son maître (celui qui l'a apprivoisé) : vide tant qu'il est sauvage. */
+    private static final EntityDataAccessor<Optional<UUID>> OWNER =
+            SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.OPTIONAL_UUID);
+    private static final EntityDataAccessor<Boolean> SADDLED =
+            SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.BOOLEAN);
 
     // ------------------------------------------------------------------ réglages
     /** Taille du modèle en jeu (le modèle Blockbench fait ~4,5 blocs de long : ~12 blocs en jeu). */
@@ -128,6 +147,20 @@ public class Astrevore extends Monster implements GeoEntity {
     private static final int CRASH_STUN = 70;
     private static final int LANDING_MAX = 60;
     private static final int RECOVER_TICKS = 16;
+    // ---- dressage et monture
+    /** Part de sa vie où il s'effondre, à bout de forces : le coup qui la franchit l'y arrête net. */
+    private static final float SUBDUE_HEALTH = 1F / 9F;
+    /** Soins (points de vie) : viande, et pomme d'or une fois apprivoisé. */
+    private static final float MEAT_HEAL = 25F;
+    private static final float GOLDEN_HEAL = 120F;
+    // ---- il suit son maître en vol
+    /** Écart sur le côté du maître (blocs) : ses ailes font ~11 blocs d'envergure. */
+    private static final double FOLLOW_SIDE = 10;
+    /** Il se place là où le maître sera dans ce nombre de ticks (pour rester à sa hauteur). */
+    private static final double FOLLOW_LEAD = 3;
+    /** Plus loin que ça, il abandonne (le maître a été téléporté, par exemple). */
+    private static final double FOLLOW_RANGE = 160;
+    private static final double FOLLOW_MAX_SPEED = 6.5;
 
     private final AnimatableInstanceCache geoCache = GeckoLibUtil.createInstanceCache(this);
     private final ServerBossEvent bossEvent = (ServerBossEvent) new ServerBossEvent(
@@ -157,13 +190,23 @@ public class Astrevore extends Monster implements GeoEntity {
     /** Touches du cavalier (remplies côté client par AstrevoreClient) : monter, réacteurs à fond. */
     public boolean riderUp;
     public boolean riderBoost;
-    /** Joueur qui l'a chevauché : il ne l'attaque plus et peut remonter dessus en survie. */
-    private java.util.UUID ownerId;
     /** Croisière (double appui sur avancer) : il avance tout seul, comme si la touche restait enfoncée. */
     public boolean riderCruise;
     /** Esquive demandée (double appui sur gauche ou droite) : -1 gauche, +1 droite, 0 rien. */
     public int riderDodge;
     private int riderShotCooldown;
+    /** Il suit son maître qui l'a quitté en vol, et de quel côté de lui il vole (+1 droite, -1 gauche). */
+    private boolean following;
+    private int followSide = 1;
+    /** Vitesse quand il est chevauché, vue par le serveur (le vol est calculé chez le cavalier). */
+    private Vec3 riddenVelocity = Vec3.ZERO;
+    private Vec3 lastRiddenPos;
+    /** Le coup en cours ne peut pas être arrêté à 1/9 de sa vie (/kill, vide…). */
+    private boolean inHurt;
+    private boolean hurtBypasses;
+    /** Côté client : 0 debout, 1 effondré à bout de forces (lissé, pour la pose). */
+    public float subdued;
+    public float subduedO;
     /** Ticks passés en ligne droite (vol piloté, côté client du cavalier). */
     private int straightTicks;
     // physique du vol piloté : DragonFlight (partagée avec les ailes d'Astrévore du joueur) ; ici, ce qui
@@ -267,6 +310,25 @@ public class Astrevore extends Monster implements GeoEntity {
         builder.define(SERIAL, 0);
         builder.define(CLAW_LEFT, false);
         builder.define(DODGE, 0);
+        builder.define(OWNER, Optional.empty());
+        builder.define(SADDLED, false);
+    }
+
+    /** Apprivoisé : il a un maître, ne se bat plus et n'est plus un boss. */
+    public boolean isTamed() {
+        return entityData.get(OWNER).isPresent();
+    }
+
+    public boolean isOwnedBy(Player player) {
+        return entityData.get(OWNER).map(player.getUUID()::equals).orElse(false);
+    }
+
+    public boolean isSaddled() {
+        return entityData.get(SADDLED);
+    }
+
+    private Player getOwner() {
+        return entityData.get(OWNER).map(level()::getPlayerByUUID).orElse(null);
     }
 
     @Override
@@ -308,7 +370,7 @@ public class Astrevore extends Monster implements GeoEntity {
     protected void customServerAiStep() {
         super.customServerAiStep();
         bossEvent.setProgress(getHealth() / getMaxHealth());
-        bossEvent.setVisible(!isVehicle());
+        bossEvent.setVisible(!isVehicle() && !isTamed());
         if (riderShotCooldown > 0) {
             riderShotCooldown--;
         }
@@ -320,6 +382,28 @@ public class Astrevore extends Monster implements GeoEntity {
             if (getState() != STATE_IDLE) {
                 setState(STATE_IDLE, 0);
             }
+            // sa vitesse, que le serveur ne voit qu'à travers ses positions : il la garde quand on le quitte
+            if (lastRiddenPos != null) {
+                riddenVelocity = riddenVelocity.lerp(position().subtract(lastRiddenPos), 0.5);
+            }
+            lastRiddenPos = position();
+            return;
+        }
+        lastRiddenPos = null;
+        if (getState() == STATE_SUBDUED) {
+            subduedStep();
+            return;
+        }
+        if (isTamed()) {
+            setTarget(null); // apprivoisé : il ne se bat plus
+            if (following) {
+                followStep();
+                return;
+            }
+            if (getState() != STATE_IDLE) {
+                setState(STATE_IDLE, 0);
+            }
+            idleStep();
             return;
         }
         if (!isEnraged() && getHealth() < getMaxHealth() * 0.5F) {
@@ -335,9 +419,6 @@ public class Astrevore extends Monster implements GeoEntity {
         }
         stateTicks++;
         LivingEntity target = getTarget();
-        if (target != null && ownerId != null && ownerId.equals(target.getUUID())) {
-            target = null; // il ne s'en prend pas à son cavalier
-        }
         boolean valid = target != null && target.isAlive() && !(target instanceof Player p && (p.isCreative() || p.isSpectator()));
         if (!valid) {
             setTarget(null);
@@ -362,6 +443,147 @@ public class Astrevore extends Monster implements GeoEntity {
 
     private double rage(double normal, double enraged) {
         return isEnraged() ? enraged : normal;
+    }
+
+    // ------------------------------------------------------------------ dressage
+    /** À 1/9 de sa vie : il s'effondre, à bout de forces. Le soigner avec une pomme d'or l'apprivoise. */
+    private void subdue() {
+        ejectPassengers(); // un sauvage monté en créatif : il désarçonne son cavalier
+        setState(STATE_SUBDUED, 0);
+        setTarget(null);
+        setNoGravity(false); // il tombe s'il volait
+        bossEvent.setColor(BossEvent.BossBarColor.WHITE);
+        playSound(SoundEvents.ENDER_DRAGON_HURT, 6F, 0.5F);
+        playSound(SoundEvents.ENDER_DRAGON_GROWL, 4F, 0.4F);
+        if (level() instanceof ServerLevel server) {
+            Vec3 c = getBoundingBox().getCenter();
+            server.sendParticles(ParticleTypes.LARGE_SMOKE, c.x, c.y, c.z, 60, 2.5, 1.5, 2.5, 0.05);
+            for (ServerPlayer p : server.getPlayers(p -> p.distanceToSqr(this) < 64 * 64)) {
+                p.displayClientMessage(Component.translatable("message.ultracraft.astrevore_subdued"), true);
+            }
+        }
+    }
+
+    /** À terre : il ne bouge plus (il tombe s'il volait) et fume, en attendant d'être soigné... ou achevé. */
+    private void subduedStep() {
+        setTarget(null);
+        Vec3 v = getDeltaMovement();
+        if (isFlying()) {
+            setDeltaMovement(v.x * 0.9, Math.max(v.y - 0.08, -2.0), v.z * 0.9);
+            if (onGround()) {
+                land();
+            }
+        } else {
+            setDeltaMovement(v.x * 0.5, v.y, v.z * 0.5);
+        }
+        setXRot(Mth.approachDegrees(getXRot(), 0F, 4F));
+        if (tickCount % 10 == 0 && level() instanceof ServerLevel server) {
+            Vec3 c = getBoundingBox().getCenter();
+            server.sendParticles(ParticleTypes.SMOKE, c.x, c.y + 1, c.z, 6, 2, 0.8, 2, 0.01);
+        }
+    }
+
+    /** Soigné à bout de forces : ce joueur devient son maître. */
+    private void tame(Player player) {
+        entityData.set(OWNER, Optional.of(player.getUUID()));
+        entityData.set(ENRAGED, false);
+        setHealth(getMaxHealth());
+        setTarget(null);
+        setLastHurtByMob(null);
+        setState(STATE_IDLE, 0);
+        bossEvent.setVisible(false);
+        playSound(SoundEvents.PLAYER_LEVELUP, 3F, 0.6F);
+        playSound(SoundEvents.ENDER_DRAGON_GROWL, 3F, 1.4F);
+        if (level() instanceof ServerLevel server) {
+            Vec3 c = getBoundingBox().getCenter();
+            server.sendParticles(ParticleTypes.HEART, c.x, c.y + 1.5, c.z, 25, 2.5, 1.2, 2.5, 0.1);
+            server.sendParticles(ParticleTypes.HAPPY_VILLAGER, c.x, c.y, c.z, 40, 3, 1.5, 3, 0.1);
+        }
+        player.displayClientMessage(Component.translatable("message.ultracraft.astrevore_tamed"), false);
+    }
+
+    // ------------------------------------------------------------------ il suit son maître en vol
+    /**
+     * Son maître l'a quitté en vol : il vole à côté de lui (à la même hauteur, à ~10 blocs sur le côté, à
+     * sa vitesse) tant qu'il est en l'air, puis se pose près de lui quand il atterrit.
+     */
+    private void followStep() {
+        Player owner = getOwner();
+        if (owner == null || !owner.isAlive() || owner.isSpectator() || owner.getVehicle() != null
+                || owner.distanceToSqr(this) > FOLLOW_RANGE * FOLLOW_RANGE) {
+            following = false;
+            setState(STATE_IDLE, 0);
+            return;
+        }
+        if (getState() != STATE_FOLLOW) {
+            setState(STATE_FOLLOW, 0);
+        }
+        Vec3 ov = owner.getKnownMovement();
+        Vec3 flat = new Vec3(ov.x, 0, ov.z);
+        Vec3 heading = flat.lengthSqr() > 0.0025 ? flat.normalize() : Vec3.directionFromRotation(0, owner.getYRot());
+        Vec3 right = new Vec3(-heading.z, 0, heading.x);
+        Vec3 v = getDeltaMovement();
+        if (owner.isFallFlying() || !owner.onGround()) {
+            if (!isFlying()) {
+                takeOff();
+            }
+            // il reste du côté où il est (il ne traverse pas le joueur pour changer de côté)
+            double side = position().subtract(owner.position()).dot(right);
+            if (Math.abs(side) > 3) {
+                followSide = side > 0 ? 1 : -1;
+            }
+            Vec3 spot = owner.position().add(right.scale(followSide * FOLLOW_SIDE)).add(ov.scale(FOLLOW_LEAD))
+                    .add(0, -1.5, 0); // ses ailes à la hauteur du joueur
+            Vec3 to = spot.subtract(position());
+            Vec3 wanted = ov.add(to.scale(0.12));
+            double max = Math.min(FOLLOW_MAX_SPEED, ov.length() + 1.5 + to.length() * 0.05);
+            if (wanted.length() > max) {
+                wanted = wanted.normalize().scale(max);
+            }
+            v = v.add(wanted.subtract(v).scale(0.25));
+            setDeltaMovement(v);
+            if (v.length() > 0.15) {
+                faceTowards(v, 10F);
+            } else {
+                faceTowards(heading, 6F);
+                setXRot(Mth.approachDegrees(getXRot(), 0F, 6F));
+            }
+            return;
+        }
+        // le maître a atterri : il se pose à côté de lui
+        Vec3 spot = groundUnder(owner.position().add(right.scale(followSide * (FOLLOW_SIDE - 1))));
+        Vec3 to = spot.subtract(position());
+        Vec3 toFlat = new Vec3(to.x, 0, to.z);
+        if (onGround() || !isFlying()) {
+            land();
+            following = false;
+            setState(STATE_IDLE, 0);
+            faceTowards(new Vec3(owner.getX() - getX(), 0, owner.getZ() - getZ()), 30F);
+            setXRot(0);
+            return;
+        }
+        double dist = toFlat.length();
+        Vec3 wanted = dist > 1.2 ? toFlat.normalize().scale(Math.min(1.4, dist * 0.15)) : Vec3.ZERO;
+        double vy = dist > 8 ? Mth.clamp((spot.y + 4 - getY()) * 0.1, -0.6, 0.6) : -0.45; // au-dessus, puis il descend
+        v = v.add(new Vec3(wanted.x, vy, wanted.z).subtract(v).scale(0.2));
+        setDeltaMovement(v);
+        faceTowards(toFlat.lengthSqr() > 1 ? toFlat : new Vec3(owner.getX() - getX(), 0, owner.getZ() - getZ()), 8F);
+        setXRot(Mth.approachDegrees(getXRot(), 0F, 4F));
+    }
+
+    /** Son maître descend de son dos en l'air : il garde son élan et le suit en volant à côté de lui. */
+    @Override
+    protected void removePassenger(Entity passenger) {
+        super.removePassenger(passenger);
+        if (!level().isClientSide && passenger instanceof Player player && isOwnedBy(player) && !onGround()) {
+            following = true;
+            entityData.set(FLYING, true);
+            setNoGravity(true);
+            setDeltaMovement(riddenVelocity);
+            followSide = 1;
+            setState(STATE_FOLLOW, 0);
+        }
+        riddenVelocity = Vec3.ZERO;
     }
 
     private void takeOff() {
@@ -840,19 +1062,69 @@ public class Astrevore extends Monster implements GeoEntity {
 
     // ------------------------------------------------------------------ mouvement / dégâts
     // ------------------------------------------------------------------ chevauchée
+    /**
+     * Comme un cheval, mais il faut d'abord le dompter : à bout de forces, une pomme d'or l'apprivoise. Ensuite
+     * son maître lui met une selle (clic droit avec), l'enlève (accroupi, main vide) et le monte (main vide).
+     * La viande ou une pomme d'or le soignent. En créatif, on peut monter n'importe quel Astrévore.
+     */
     @Override
-    protected net.minecraft.world.InteractionResult mobInteract(Player player, net.minecraft.world.InteractionHand hand) {
-        boolean allowed = player.isCreative() || player.getUUID().equals(ownerId);
-        if (hand != net.minecraft.world.InteractionHand.MAIN_HAND || isVehicle() || player.isSecondaryUseActive()
-                || !player.getItemInHand(hand).isEmpty() || !allowed) {
+    protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+        ItemStack stack = player.getItemInHand(hand);
+        boolean server = !level().isClientSide;
+        boolean golden = stack.is(Items.GOLDEN_APPLE) || stack.is(Items.ENCHANTED_GOLDEN_APPLE);
+        if (!isTamed() && getState() == STATE_SUBDUED && golden) {
+            if (server) {
+                stack.consume(1, player);
+                tame(player);
+            }
+            return InteractionResult.sidedSuccess(!server);
+        }
+        if (isTamed() && (golden || stack.is(ItemTags.MEAT)) && getHealth() < getMaxHealth()) {
+            if (server) {
+                heal(golden ? GOLDEN_HEAL : MEAT_HEAL);
+                stack.consume(1, player);
+                playSound(SoundEvents.GENERIC_EAT, 3F, 0.6F);
+                Vec3 c = getBoundingBox().getCenter();
+                ((ServerLevel) level()).sendParticles(ParticleTypes.HEART, c.x, c.y + 1.5, c.z, 5, 2, 1, 2, 0.1);
+            }
+            return InteractionResult.sidedSuccess(!server);
+        }
+        if (isTamed() && isOwnedBy(player) && stack.is(Items.SADDLE) && !isSaddled()) {
+            if (server) {
+                entityData.set(SADDLED, true);
+                stack.consume(1, player);
+                playSound(SoundEvents.HORSE_SADDLE, 2F, 0.8F);
+            }
+            return InteractionResult.sidedSuccess(!server);
+        }
+        if (hand != InteractionHand.MAIN_HAND || isVehicle() || !stack.isEmpty()) {
             return super.mobInteract(player, hand);
         }
-        if (!level().isClientSide) {
-            ownerId = player.getUUID();
-            setTarget(null);
-            player.startRiding(this);
+        if (player.isSecondaryUseActive()) {
+            if (!isSaddled() || !isOwnedBy(player)) {
+                return super.mobInteract(player, hand);
+            }
+            if (server) { // accroupi, main vide : on lui retire sa selle
+                entityData.set(SADDLED, false);
+                spawnAtLocation(Items.SADDLE, 1);
+                playSound(SoundEvents.HORSE_SADDLE, 2F, 0.6F);
+            }
+            return InteractionResult.sidedSuccess(!server);
         }
-        return net.minecraft.world.InteractionResult.sidedSuccess(level().isClientSide);
+        if (player.isCreative() || isOwnedBy(player) && isSaddled()) {
+            if (server) {
+                following = false;
+                setTarget(null);
+                player.startRiding(this);
+            }
+            return InteractionResult.sidedSuccess(!server);
+        }
+        if (server) { // pourquoi on ne peut pas le monter
+            String why = !isTamed() ? (getState() == STATE_SUBDUED ? "astrevore_subdued" : "astrevore_wild")
+                    : isOwnedBy(player) ? "astrevore_needs_saddle" : "astrevore_not_yours";
+            player.displayClientMessage(Component.translatable("message.ultracraft." + why), true);
+        }
+        return InteractionResult.sidedSuccess(!server);
     }
 
     @Override
@@ -897,6 +1169,8 @@ public class Astrevore extends Monster implements GeoEntity {
                             -MAX_BANK, MAX_BANK)
                     : 0F;
             roll += (wanted - roll) * 0.15F;
+            subduedO = subdued;
+            subdued += ((getState() == STATE_SUBDUED ? 1F : 0F) - subdued) * 0.08F; // s'effondre lentement
             barrelStep();
             flightMotion();
             jetTrail();
@@ -1282,9 +1556,9 @@ public class Astrevore extends Monster implements GeoEntity {
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
-        if (ownerId != null) {
-            tag.putUUID("Owner", ownerId);
-        }
+        entityData.get(OWNER).ifPresent(id -> tag.putUUID("Owner", id));
+        tag.putBoolean("Saddled", isSaddled());
+        tag.putBoolean("Subdued", getState() == STATE_SUBDUED);
     }
 
     @Override
@@ -1315,12 +1589,60 @@ public class Astrevore extends Monster implements GeoEntity {
         if (source.getEntity() != null && hasPassenger(source.getEntity())) {
             return false; // son cavalier ne le blesse pas
         }
+        if (source.getEntity() instanceof Player player && isOwnedBy(player)) {
+            return false; // ni son maître (pas de coup de griffe malheureux en volant à côté de lui)
+        }
         return super.hurt(source, amount);
+    }
+
+    @Override
+    protected void actuallyHurt(DamageSource source, float amount) {
+        inHurt = true;
+        hurtBypasses = source.is(DamageTypeTags.BYPASSES_INVULNERABILITY); // /kill, le vide : pas de répit
+        try {
+            super.actuallyHurt(source, amount);
+        } finally {
+            inHurt = false;
+        }
+    }
+
+    /** Sauvage, le coup qui le ferait passer sous 1/9 de sa vie l'y arrête net : il s'effondre au lieu de mourir. */
+    @Override
+    public void setHealth(float health) {
+        if (inHurt && !hurtBypasses && !level().isClientSide && !isTamed() && getState() != STATE_SUBDUED) {
+            float threshold = getMaxHealth() * SUBDUE_HEALTH;
+            if (getHealth() > threshold && health <= threshold) {
+                super.setHealth(threshold);
+                subdue();
+                return;
+            }
+        }
+        super.setHealth(health);
     }
 
     @Override
     public boolean causeFallDamage(float distance, float multiplier, DamageSource source) {
         return false;
+    }
+
+    /** Sa selle tombe avec son butin. */
+    @Override
+    protected void dropCustomDeathLoot(ServerLevel level, DamageSource source, boolean recentlyHit) {
+        super.dropCustomDeathLoot(level, source, recentlyHit);
+        if (isSaddled()) {
+            spawnAtLocation(Items.SADDLE);
+        }
+    }
+
+    /** Apprivoisé, il reste en mode paisible et n'empêche pas de dormir. */
+    @Override
+    protected boolean shouldDespawnInPeaceful() {
+        return !isTamed();
+    }
+
+    @Override
+    public boolean isPreventingPlayerRest(Player player) {
+        return !isTamed();
     }
 
     @Override
@@ -1366,7 +1688,12 @@ public class Astrevore extends Monster implements GeoEntity {
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
         if (tag.hasUUID("Owner")) {
-            ownerId = tag.getUUID("Owner");
+            entityData.set(OWNER, Optional.of(tag.getUUID("Owner")));
+        }
+        entityData.set(SADDLED, tag.getBoolean("Saddled"));
+        if (tag.getBoolean("Subdued") && !isTamed()) {
+            setState(STATE_SUBDUED, 0);
+            bossEvent.setColor(BossEvent.BossBarColor.WHITE);
         }
         if (hasCustomName()) {
             bossEvent.setName(getDisplayName());

@@ -38,5 +38,10 @@
   "item.ultracraft.astrevore_wings.tooltip": "Fly like the Astrevore: forward pushes, back brakes, jump flaps, sprint fires the jets",
   "key.ultracraft.dragon_shoot": "Astrevore shot (riding)",
   "message.ultracraft.dragon_cruise_on": "Cruise: the Astrevore flies on its own (S to stop)",
-  "message.ultracraft.dragon_cruise_off": "Cruise off"
+  "message.ultracraft.dragon_cruise_off": "Cruise off",
+  "message.ultracraft.astrevore_subdued": "The Astrevore is exhausted: heal it with a golden apple to become its master",
+  "message.ultracraft.astrevore_tamed": "You are now this Astrevore's master! Put a saddle on it to ride it.",
+  "message.ultracraft.astrevore_wild": "It is wild: weaken it to 1/9 of its health, then heal it with a golden apple",
+  "message.ultracraft.astrevore_needs_saddle": "It needs a saddle to be ridden",
+  "message.ultracraft.astrevore_not_yours": "This Astrevore already has a master"
 }
