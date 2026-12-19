@@ -34,6 +34,12 @@ repositories {
         url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/'
         content { includeGroupByRegex('software\\.bernie.*|com\\.eliotlash.*') }
     }
+    // Player Animation Library (animations Blockbench sur le joueur normal)
+    maven {
+        name = 'RedlanceMinecraft'
+        url = 'https://repo.redlance.org/public'
+        content { includeGroupByRegex('com\\.zigythebird.*') }
+    }
 }
 
 base {
@@ -124,6 +130,11 @@ configurations {
 dependencies {
     // GeckoLib : modèles et animations du boss Astrévore
     implementation "software.bernie.geckolib:geckolib-neoforge-${minecraft_version}:${geckolib_version}"
+    // Player Animation Library : animations Blockbench sur le joueur normal (ailes, griffes, marteau de l'Astrévore).
+    // Mod à part que les joueurs installent aussi (ne pas l'inclure en jar-in-jar, demandé par ses auteurs).
+    // Non transitive : son jar contient déjà son cœur et embarque javassist et mochafloats ; le reste de ses
+    // dépendances (gson, slf4j, fastutil, netty) est fourni par Minecraft, dans des versions que NeoForge impose.
+    implementation("com.zigythebird.playeranim:PlayerAnimationLibNeo:${pal_version}") { transitive = false }
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // compileOnly "mezz.jei:jei-${mc_version}-common-api:${jei_version}"
