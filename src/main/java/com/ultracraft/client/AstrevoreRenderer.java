@@ -136,7 +136,73 @@ public class AstrevoreRenderer extends GeoEntityRenderer<Astrevore> {
             lookAtTarget(state);
             float pt = (float) state.getPartialTick();
             legs.apply(this, dragon, pt);
+            flightPose(dragon, pt);
             attackPose(dragon, pt);
+        }
+
+        private static final String[] TAIL = { "tail_1", "tail_2", "tail_3", "tail_4", "tail_5", "tail_6" };
+        /** Cou (par os, en radians) : regard dans le virage par degré de virage par tick. */
+        private static final float NECK_TURN = 0.02F;
+        /** Part du tangage du corps que chaque os du cou compense (5 os : la tête reste à ~70 % du piqué). */
+        private static final float NECK_LEVEL = 0.06F;
+        /** Le cou devance les remontées et les piqués (par degré de tangage par tick). */
+        private static final float NECK_PITCH_LEAD = 0.015F;
+        /** Queue (par segment) : courbure dans le virage et selon le tangage. */
+        private static final float TAIL_TURN = 0.03F;
+        private static final float TAIL_PITCH = 0.025F;
+        /** Pattes : balancement par bloc/tick² d'accélération (elles traînent en arrière quand il accélère). */
+        private static final float LEG_SWING = 0.6F;
+
+        /**
+         * Vol, par-dessus l'animation (les ailes n'y sont pas touchées) : le cou regarde dans les virages et
+         * garde la tête plus droite que le corps quand il pique ou remonte ; la queue suit la trajectoire
+         * avec du retard et ondule (souple en vol lent, tendue à pleine vitesse) ; les pattes ballottent
+         * avec les accélérations et se replient en piqué. Apparaît au décollage, s'efface à l'atterrissage.
+         */
+        private void flightPose(Astrevore dragon, float pt) {
+            float air = 1F - dragon.groundBlend;
+            if (air < 0.01F) {
+                return;
+            }
+            float t = dragon.tickCount + pt;
+            float turn = Mth.lerp(pt, dragon.flightTurnO, dragon.flightTurn);
+            float pitchRate = Mth.lerp(pt, dragon.flightPitchRateO, dragon.flightPitchRate);
+            float speed = Mth.lerp(pt, dragon.flightSpeedO, dragon.flightSpeed);
+            float accel = Mth.lerp(pt, dragon.flightAccelO, dragon.flightAccel);
+            float pitch = dragon.getViewXRot(pt); // positif : nez vers le bas
+            float fast = Mth.clamp(speed / 3F, 0F, 1F);
+            float dive = Mth.clamp((pitch - 20F) / 40F, 0F, 1F) * fast;
+            for (int i = 0; i < NECK.length; i++) {
+                float phase = t * 0.08F - i * 0.55F;
+                float yaw = (Mth.clamp(turn * NECK_TURN, -0.2F, 0.2F) + Mth.sin(phase) * 0.02F * (1F - fast * 0.5F)) * air;
+                float rx = (-pitch * Mth.DEG_TO_RAD * NECK_LEVEL + Mth.clamp(pitchRate * NECK_PITCH_LEAD, -0.12F, 0.12F)
+                        + Mth.sin(phase + 1.1F) * 0.02F) * air;
+                getBone(NECK[i]).ifPresent(b -> {
+                    b.setRotY(b.getRotY() + yaw);
+                    b.setRotX(b.getRotX() + rx);
+                });
+            }
+            float wave = 0.07F - 0.04F * fast;
+            float freq = 0.11F + 0.09F * fast;
+            for (int i = 0; i < TAIL.length; i++) {
+                float k = 0.6F + i * 0.12F; // plus on va vers la pointe, plus ça bouge
+                float bendY = -Mth.clamp(Mth.lerp(pt, dragon.tailTurnO[i], dragon.tailTurn[i]) * TAIL_TURN, -0.25F, 0.25F);
+                float bendX = Mth.clamp(-Mth.lerp(pt, dragon.tailPitchO[i], dragon.tailPitch[i]) * TAIL_PITCH, -0.2F, 0.2F);
+                float y = (bendY + wave * k * Mth.sin(t * freq - i * 0.75F)) * air;
+                float x = (bendX + 0.03F * k * Mth.sin(t * freq * 0.8F - i * 0.6F + 1.3F)) * air;
+                getBone(TAIL[i]).ifPresent(b -> {
+                    b.setRotY(b.getRotY() + y);
+                    b.setRotX(b.getRotX() + x);
+                });
+            }
+            float swing = Mth.clamp(accel * LEG_SWING, -0.25F, 0.25F) + dive * 0.15F;
+            for (int i = 0; i < THIGHS.length; i++) {
+                float phase = t * 0.1F + i * 1.7F;
+                float thigh = (swing + Mth.sin(phase) * 0.04F) * air;
+                float shin = Mth.sin(phase - 0.8F) * 0.05F * air;
+                getBone(THIGHS[i]).ifPresent(b -> b.setRotX(b.getRotX() + thigh));
+                getBone(SHINS[i]).ifPresent(b -> b.setRotX(b.getRotX() + shin));
+            }
         }
 
         /** Poses d'attaque provisoires : patte levée puis abattue (griffe), pattes avant levées (piétinement). */

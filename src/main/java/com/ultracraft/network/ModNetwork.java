@@ -107,6 +107,14 @@ public final class ModNetwork {
                         dragon.riderShoot(player);
                     }
                 });
+        registrar.playToServer(DragonDodgePayload.TYPE, DragonDodgePayload.STREAM_CODEC,
+                (payload, context) -> {
+                    if (context.player() instanceof ServerPlayer player
+                            && player.getVehicle() instanceof com.ultracraft.boss.Astrevore dragon
+                            && dragon.getControllingPassenger() == player) {
+                        dragon.syncDodge(payload.right());
+                    }
+                });
         registrar.playToServer(CannonballPayload.TYPE, CannonballPayload.STREAM_CODEC,
                 (payload, context) -> {
                     if (context.player() instanceof ServerPlayer player) {

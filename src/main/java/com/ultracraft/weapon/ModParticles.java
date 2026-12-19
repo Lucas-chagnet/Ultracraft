@@ -24,6 +24,9 @@ public final class ModParticles {
     /** La même flamme en petit, derrière les pointes jaunes des griffes d'Astrévore. */
     public static final Supplier<SimpleParticleType> CLAW_FLAME = PARTICLE_TYPES.register(
             "claw_flame", () -> new SimpleParticleType(false));
+    /** Traînée de vent autour du cavalier de l'Astrévore quand il va vite (sensation de vitesse). */
+    public static final Supplier<SimpleParticleType> WIND_LINE = PARTICLE_TYPES.register(
+            "wind_line", () -> new SimpleParticleType(true));
 
     /** Météorite de l'Astrévore : boule de plasma, braise, onde de choc. */
     public static final Supplier<SimpleParticleType> METEOR_PLASMA = PARTICLE_TYPES.register(

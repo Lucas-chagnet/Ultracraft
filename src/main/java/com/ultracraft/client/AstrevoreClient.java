@@ -10,6 +10,7 @@ import com.mojang.math.Axis;
 
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.event.CalculateDetachedCameraDistanceEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.minecraft.util.Mth;
@@ -122,7 +123,7 @@ public final class AstrevoreClient {
     static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null && mc.player.getVehicle() instanceof Astrevore dragon) {
-            event.setRoll(event.getRoll() + dragon.getViewRoll((float) event.getPartialTick()) * CAMERA_ROLL);
+            event.setRoll(event.getRoll() + dragon.getBankRoll((float) event.getPartialTick()) * CAMERA_ROLL);
             if (!mc.options.getCameraType().isFirstPerson()) {
                 moveCamera(event.getCamera(), event.getCamera().getPosition().add(0, CAMERA_RAISE, 0));
             }
@@ -188,6 +189,91 @@ public final class AstrevoreClient {
         dragon.riderBoost = free && mc.options.keySprint.isDown();
         while (ModKeyMappings.DRAGON_SHOOT.consumeClick()) {
             PacketDistributor.sendToServer(DragonShootPayload.INSTANCE);
+        }
+        doubleTaps(mc, dragon, free);
+        if (windSound == null || windSound.isStopped()) {
+            windSound = new DragonWindSound(mc.player);
+            mc.getSoundManager().play(windSound);
+        }
+        windLines(mc, dragon);
+    }
+
+    // ---- doubles appuis en vol : avancer = croisière, gauche / droite = esquive
+    private static final int DOUBLE_TAP_TICKS = 7;
+    private static int clientTicks;
+    private static int lastUpTap = -100;
+    private static int lastLeftTap = -100;
+    private static int lastRightTap = -100;
+    private static boolean upWasDown;
+    private static boolean leftWasDown;
+    private static boolean rightWasDown;
+    private static DragonWindSound windSound;
+
+    private static void doubleTaps(Minecraft mc, Astrevore dragon, boolean free) {
+        clientTicks++;
+        boolean up = free && mc.options.keyUp.isDown();
+        boolean left = free && mc.options.keyLeft.isDown();
+        boolean right = free && mc.options.keyRight.isDown();
+        boolean airborne = !dragon.onGround();
+        if (up && !upWasDown) {
+            if (airborne && clientTicks - lastUpTap <= DOUBLE_TAP_TICKS) {
+                dragon.riderCruise = !dragon.riderCruise;
+                mc.player.displayClientMessage(Component.translatable(dragon.riderCruise
+                        ? "message.ultracraft.dragon_cruise_on" : "message.ultracraft.dragon_cruise_off"), true);
+                lastUpTap = -100;
+            } else {
+                lastUpTap = clientTicks;
+            }
+        }
+        if (dragon.riderCruise && free && mc.options.keyDown.isDown()) {
+            dragon.riderCruise = false; // freiner arrête la croisière
+            mc.player.displayClientMessage(Component.translatable("message.ultracraft.dragon_cruise_off"), true);
+        }
+        if (left && !leftWasDown) {
+            if (airborne && clientTicks - lastLeftTap <= DOUBLE_TAP_TICKS) {
+                dragon.riderDodge = -1;
+                lastLeftTap = -100;
+            } else {
+                lastLeftTap = clientTicks;
+            }
+        }
+        if (right && !rightWasDown) {
+            if (airborne && clientTicks - lastRightTap <= DOUBLE_TAP_TICKS) {
+                dragon.riderDodge = 1;
+                lastRightTap = -100;
+            } else {
+                lastRightTap = clientTicks;
+            }
+        }
+        upWasDown = up;
+        leftWasDown = left;
+        rightWasDown = right;
+    }
+
+    /** Vitesse (blocs par tick) à partir de laquelle des traînées de vent filent autour du cavalier. */
+    private static final double WIND_LINES_SPEED = 1.4;
+
+    /** Traînées de vent : posées devant, tout autour de l'axe du vol, le dragon les traverse. */
+    private static void windLines(Minecraft mc, Astrevore dragon) {
+        net.minecraft.world.phys.Vec3 v = dragon.getDeltaMovement();
+        double speed = v.length();
+        if (speed < WIND_LINES_SPEED || dragon.onGround() || mc.level == null) {
+            return;
+        }
+        net.minecraft.world.phys.Vec3 dir = v.scale(1 / speed);
+        net.minecraft.world.phys.Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
+        net.minecraft.world.phys.Vec3 a = dir.cross(Math.abs(dir.y) > 0.9
+                ? new net.minecraft.world.phys.Vec3(1, 0, 0) : new net.minecraft.world.phys.Vec3(0, 1, 0)).normalize();
+        net.minecraft.world.phys.Vec3 b = dir.cross(a);
+        net.minecraft.util.RandomSource random = mc.level.getRandom();
+        int count = (int) Math.min(6, (speed - WIND_LINES_SPEED) * 2.5 + random.nextDouble());
+        for (int i = 0; i < count; i++) {
+            double angle = random.nextDouble() * Math.PI * 2;
+            double radius = 2.5 + random.nextDouble() * 5;
+            double ahead = 6 + random.nextDouble() * 14;
+            net.minecraft.world.phys.Vec3 p = cam.add(dir.scale(ahead))
+                    .add(a.scale(Math.cos(angle) * radius)).add(b.scale(Math.sin(angle) * radius));
+            mc.level.addParticle(com.ultracraft.weapon.ModParticles.WIND_LINE.get(), true, p.x, p.y, p.z, v.x, v.y, v.z);
         }
     }
 }

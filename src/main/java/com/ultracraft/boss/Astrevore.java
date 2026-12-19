@@ -77,6 +77,9 @@ public class Astrevore extends Monster implements GeoEntity {
     /** Patte qui griffe : gauche ou droite. */
     private static final EntityDataAccessor<Boolean> CLAW_LEFT =
             SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.BOOLEAN);
+    /** Esquives du cavalier : leur nombre x 2 (+1 si vers la droite). Chaque client y lance le tonneau. */
+    private static final EntityDataAccessor<Integer> DODGE =
+            SynchedEntityData.defineId(Astrevore.class, EntityDataSerializers.INT);
 
     // ------------------------------------------------------------------ réglages
     /** Taille du modèle en jeu (le modèle Blockbench fait ~4,5 blocs de long : ~12 blocs en jeu). */
@@ -156,24 +159,15 @@ public class Astrevore extends Monster implements GeoEntity {
     public boolean riderBoost;
     /** Joueur qui l'a chevauché : il ne l'attaque plus et peut remonter dessus en survie. */
     private java.util.UUID ownerId;
+    /** Croisière (double appui sur avancer) : il avance tout seul, comme si la touche restait enfoncée. */
+    public boolean riderCruise;
+    /** Esquive demandée (double appui sur gauche ou droite) : -1 gauche, +1 droite, 0 rien. */
+    public int riderDodge;
     private int riderShotCooldown;
     /** Ticks passés en ligne droite (vol piloté, côté client du cavalier). */
     private int straightTicks;
-    // physique du vol piloté (par tick)
-    private static final double FLY_GRAVITY = 0.05;
-    /** Vitesse à partir de laquelle les ailes portent tout son poids (vol à plat sans perdre d'altitude). */
-    private static final double LIFT_SPEED = 0.7;
-    private static final double THRUST = 0.045;
-    private static final double BOOST_THRUST = 0.12;
-    private static final double FLAP = 0.09;
-    private static final double AIR_DRAG = 0.985;
-    private static final double BRAKE_DRAG = 0.9;
-    private static final double MAX_FLY_SPEED = 3.2;
-    /** Vitesse de chute max quand il plane sans élan (ailes ouvertes). */
-    private static final double GLIDE_FALL = 0.3;
-    /** Virage : rapide à basse vitesse, large à pleine vitesse (degrés par tick). */
-    private static final float TURN_SLOW = 9F;
-    private static final float TURN_FAST = 5.5F;
+    // physique du vol piloté : DragonFlight (partagée avec les ailes d'Astrévore du joueur) ; ici, ce qui
+    // n'est qu'au dragon (élan de la ligne droite, météorite, esquive)
     /**
      * Ligne droite : au-delà de STRAIGHT_KICK ticks en volant droit (en avançant), il prend un grand coup
      * d'accélération, puis plus il reste droit, plus il pousse fort et plus sa vitesse max monte.
@@ -215,6 +209,26 @@ public class Astrevore extends Monster implements GeoEntity {
     private static final float BANK_FACTOR = 5F;
     private static final float MAX_BANK = 55F;
     private static final int RIDER_SHOT_COOLDOWN = 8;
+    /** Inclinaison (degrés) quand il glisse sur le côté à pleine vitesse de glissade. */
+    private static final float SLIDE_BANK = 20F;
+    /** Esquive (double appui gauche / droite) : ~6 blocs de côté en DODGE_TICKS ticks, avec un tonneau. */
+    private static final int DODGE_TICKS = 7;
+    private static final double DODGE_SPEED = 1.5;
+    private static final int DODGE_COOLDOWN = 18;
+    private static final int BARREL_TICKS = 11;
+    private double slide;
+    private int dodgeTicks;
+    private int dodgeDir;
+    private int dodgeCooldown;
+    // ---- côté client : tonneau (tour complet sur lui-même pendant une esquive), pour tous les joueurs
+    private float barrel;
+    private float barrelO;
+    private int barrelTicks;
+    private int barrelDir;
+    private boolean barrelPending;
+    private int lastDodgeSync = Integer.MIN_VALUE;
+    /** Le client du cavalier a déjà lancé son tonneau : il ignore l'écho du serveur. */
+    private boolean skipDodgeSync;
 
     // ---- côté client : roulis (inclinaison sur le côté dans les virages), calculé chez chaque joueur
     public float roll;
@@ -252,6 +266,7 @@ public class Astrevore extends Monster implements GeoEntity {
         builder.define(ENRAGED, false);
         builder.define(SERIAL, 0);
         builder.define(CLAW_LEFT, false);
+        builder.define(DODGE, 0);
     }
 
     @Override
@@ -873,11 +888,17 @@ public class Astrevore extends Monster implements GeoEntity {
             } else if (hovering ? flat > 0.4 : flat < 0.2) {
                 hovering = !hovering;
             }
-            // il penche dans les virages, d'autant plus qu'il tourne vite
+            // il penche dans les virages, d'autant plus qu'il tourne vite, et du côté où il glisse
+            // (la glissade n'est connue que chez le cavalier : les autres voient juste les virages)
             rollO = roll;
             float turn = Mth.wrapDegrees(yBodyRot - yBodyRotO);
-            float wanted = isFlying() ? Mth.clamp(turn * BANK_FACTOR, -MAX_BANK, MAX_BANK) : 0F;
+            float wanted = isFlying()
+                    ? Mth.clamp(turn * BANK_FACTOR - (float) (slide / com.ultracraft.flight.DragonFlight.SLIDE_SPEED) * SLIDE_BANK,
+                            -MAX_BANK, MAX_BANK)
+                    : 0F;
             roll += (wanted - roll) * 0.15F;
+            barrelStep();
+            flightMotion();
             jetTrail();
             if (isMeteor() && getControllingPassenger() instanceof Player) {
                 meteorEffect();
@@ -915,8 +936,92 @@ public class Astrevore extends Monster implements GeoEntity {
         }
     }
 
+    /** Roulis du corps : inclinaison des virages plus le tonneau des esquives. */
     public float getViewRoll(float partialTick) {
+        return getBankRoll(partialTick) + Mth.lerp(partialTick, barrelO, barrel);
+    }
+
+    /** Inclinaison des virages seule (la caméra la suit, pas le tonneau : ce serait à donner le tournis). */
+    public float getBankRoll(float partialTick) {
         return Mth.lerp(partialTick, rollO, roll);
+    }
+
+    // ---- côté client : mouvement du vol (lissé), qui anime le cou, la queue et les pattes au rendu
+    /** Virage et variation du tangage (degrés par tick), vitesse (blocs par tick) et accélération. */
+    public float flightTurn, flightTurnO, flightPitchRate, flightPitchRateO;
+    public float flightSpeed, flightSpeedO, flightAccel, flightAccelO;
+    /** Queue : chaque segment reprend le virage / tangage du précédent un peu plus tard (elle suit la trajectoire). */
+    public final float[] tailTurn = new float[6], tailTurnO = new float[6];
+    public final float[] tailPitch = new float[6], tailPitchO = new float[6];
+
+    private void flightMotion() {
+        flightTurnO = flightTurn;
+        flightPitchRateO = flightPitchRate;
+        flightSpeedO = flightSpeed;
+        flightAccelO = flightAccel;
+        float turn = isFlying() ? Mth.wrapDegrees(yBodyRot - yBodyRotO) : 0F;
+        float pitchRate = isFlying() ? getXRot() - xRotO : 0F;
+        float speed = (float) Math.sqrt((getX() - xo) * (getX() - xo) + (getY() - yo) * (getY() - yo)
+                + (getZ() - zo) * (getZ() - zo));
+        flightTurn += (turn - flightTurn) * 0.3F;
+        flightPitchRate += (pitchRate - flightPitchRate) * 0.3F;
+        float accel = speed - flightSpeed;
+        flightSpeed += (speed - flightSpeed) * 0.3F;
+        flightAccel += (accel - flightAccel) * 0.25F;
+        for (int i = 0; i < tailTurn.length; i++) {
+            tailTurnO[i] = tailTurn[i];
+            tailPitchO[i] = tailPitch[i];
+            tailTurn[i] += ((i == 0 ? flightTurn : tailTurnO[i - 1]) - tailTurn[i]) * 0.4F;
+            tailPitch[i] += ((i == 0 ? flightPitchRate : tailPitchO[i - 1]) - tailPitch[i]) * 0.4F;
+        }
+    }
+
+    /** Tonneau (côté client) : lancé par une esquive, la sienne ou celle annoncée par le serveur. */
+    private void barrelStep() {
+        int dodge = entityData.get(DODGE);
+        if (dodge != lastDodgeSync) {
+            boolean first = lastDodgeSync == Integer.MIN_VALUE;
+            lastDodgeSync = dodge;
+            if (!first) {
+                if (skipDodgeSync) {
+                    skipDodgeSync = false;
+                } else {
+                    startBarrel(dodge % 2 == 1 ? 1 : -1);
+                }
+            }
+        }
+        barrelO = barrel;
+        if (barrelPending) {
+            barrelPending = false;
+            barrelO = 0F;
+            barrelTicks = 1;
+            barrel = barrelAngle();
+        } else if (barrelTicks > 0) {
+            if (barrelTicks >= BARREL_TICKS) {
+                barrelTicks = 0; // tour complet : 360° = 0°, on repart de zéro sans à-coup
+                barrel = 0F;
+                barrelO = 0F;
+            } else {
+                barrelTicks++;
+                barrel = barrelAngle();
+            }
+        }
+    }
+
+    private void startBarrel(int dir) {
+        barrelDir = dir;
+        barrelPending = true;
+    }
+
+    /** Démarre doucement, tourne vite au milieu et ralentit pour se remettre à plat. */
+    private float barrelAngle() {
+        float x = barrelTicks / (float) BARREL_TICKS;
+        return barrelDir * 360F * x * x * (3F - 2F * x);
+    }
+
+    /** Côté serveur : le cavalier a esquivé, on l'annonce à tous les joueurs qui voient le dragon. */
+    public void syncDodge(boolean right) {
+        entityData.set(DODGE, (entityData.get(DODGE) / 2 + 1) * 2 + (right ? 1 : 0));
     }
 
     /**
@@ -1041,8 +1146,14 @@ public class Astrevore extends Monster implements GeoEntity {
     private void rideTravel(Player rider) {
         Vec3 v = getDeltaMovement();
         float forward = rider.zza;
+        if (riderCruise && forward >= 0F) {
+            forward = 1F; // croisière : comme si avancer restait enfoncé
+        }
+        if (dodgeCooldown > 0) {
+            dodgeCooldown--;
+        }
         double speed = v.length();
-        float turn = (float) Mth.lerp(Math.min(1.0, speed / 2.0), TURN_SLOW, TURN_FAST);
+        float turn = com.ultracraft.flight.DragonFlight.turnRate(speed);
         float yawBefore = getYRot(), pitchBefore = getXRot();
         setYRot(Mth.approachDegrees(getYRot(), rider.getYRot(), onGround() ? 10F : turn));
         yBodyRot = getYRot();
@@ -1050,6 +1161,10 @@ public class Astrevore extends Monster implements GeoEntity {
         if (onGround() && !riderUp) {
             // posé : il avance lentement (pas encore d'animation de marche)
             setXRot(0);
+            riderCruise = false;
+            riderDodge = 0;
+            dodgeTicks = 0;
+            slide = 0;
             Vec3 want = Vec3.directionFromRotation(0, getYRot()).scale(forward * 0.25);
             setDeltaMovement(want.x, v.y - 0.08, want.z);
             move(MoverType.SELF, getDeltaMovement());
@@ -1057,8 +1172,7 @@ public class Astrevore extends Monster implements GeoEntity {
             return;
         }
         // le nez suit le regard du cavalier (un peu en retard)
-        float noseWanted = Mth.clamp(rider.getXRot(), -70F, 75F);
-        setXRot(Mth.approachDegrees(getXRot(), noseWanted, Math.max(2F, turn * 0.7F)));
+        setXRot(com.ultracraft.flight.DragonFlight.approachNose(getXRot(), rider.getXRot(), turn));
         Vec3 heading = Vec3.directionFromRotation(getXRot(), getYRot());
         // ligne droite : l'élan monte tant qu'il avance sans tourner, et retombe vite sinon
         // seuls les virages gauche/droite comptent : monter ou descendre ne casse pas la ligne droite
@@ -1087,40 +1201,28 @@ public class Astrevore extends Monster implements GeoEntity {
         }
         double straight = straightTicks < STRAIGHT_KICK ? 0
                 : Math.min(1.0, (straightTicks - STRAIGHT_KICK) / (double) (STRAIGHT_FULL - STRAIGHT_KICK));
-        // poussée (multipliée par l'élan de la ligne droite)
-        if (forward > 0) {
-            double thrust = (riderBoost ? BOOST_THRUST : THRUST) * (1 + (straightTicks >= STRAIGHT_KICK ? 1 : 0)
-                    + straight * STRAIGHT_THRUST_BONUS);
-            v = v.add(heading.scale(thrust * forward));
-        }
-        if (riderUp) {
-            v = v.add(0, FLAP, 0); // battement d'ailes : utile pour décoller ou monter sans élan
-        }
-        // les ailes réorientent l'élan dans l'axe du corps (comme un avion) : en piqué il garde sa vitesse
-        speed = v.length();
-        if (speed > 0.05) {
-            double grip = 0.12 * Math.min(1.0, speed / LIFT_SPEED);
-            v = v.add(heading.scale(speed).subtract(v).scale(grip));
-        }
-        // gravité, et portance des ailes selon la vitesse horizontale
-        double horizontal = Math.sqrt(v.x * v.x + v.z * v.z);
-        double lift = FLY_GRAVITY * Math.min(1.1, horizontal / LIFT_SPEED);
-        if (forward > 0) {
-            lift = FLY_GRAVITY; // en vol propulsé, monter ou descendre ne fait ni perdre ni gagner de vitesse
-        }
-        v = v.add(0, lift - FLY_GRAVITY, 0);
-        // frottement de l'air (freins avec S), vitesse max, chute plafonnée quand il plane
-        v = v.scale(forward < 0 ? BRAKE_DRAG : AIR_DRAG);
-        double maxSpeed = Mth.lerp(straight, MAX_FLY_SPEED, STRAIGHT_MAX_SPEED);
-        if (v.length() > maxSpeed) {
-            v = v.normalize().scale(Math.max(maxSpeed, v.length() * 0.97)); // au-dessus : ralentit en douceur
-        }
-        if (!riderBoost && v.y < -GLIDE_FALL && getXRot() < 30F) {
-            v = new Vec3(v.x, Mth.lerp(0.2, v.y, -GLIDE_FALL), v.z);
-        }
+        // le vol lui-même (partagé avec les ailes du joueur), avec en plus l'élan de la ligne droite :
+        // poussée multipliée et vitesse max relevée
+        double thrustScale = 1 + (straightTicks >= STRAIGHT_KICK ? 1 : 0) + straight * STRAIGHT_THRUST_BONUS;
+        v = com.ultracraft.flight.DragonFlight.step(v, getXRot(), getYRot(), forward, riderUp, riderBoost, thrustScale,
+                Mth.lerp(straight, com.ultracraft.flight.DragonFlight.MAX_FLY_SPEED, STRAIGHT_MAX_SPEED));
         setDeltaMovement(v);
+        // glissade (gauche / droite) et esquive : un pas de côté qui ne touche pas à l'élan
+        slide = com.ultracraft.flight.DragonFlight.slide(slide, rider.xxa);
+        if (riderDodge != 0) {
+            if (dodgeCooldown == 0) {
+                startDodge(riderDodge);
+            }
+            riderDodge = 0;
+        }
+        double sideways = slide; // positif : vers la gauche (comme les touches)
+        if (dodgeTicks > 0) {
+            sideways -= dodgeDir * DODGE_SPEED * dodgeTicks / DODGE_TICKS; // vite au début, puis ralentit
+            dodgeTicks--;
+        }
+        float yawRad = getYRot() * Mth.DEG_TO_RAD;
         boolean meteor = isMeteor();
-        move(MoverType.SELF, v);
+        move(MoverType.SELF, v.add(Mth.cos(yawRad) * sideways, 0, Mth.sin(yawRad) * sideways));
         if (meteor && (horizontalCollision || verticalCollision)) {
             // la météorite s'écrase : explosion (serveur), le dragon rebondit et perd son élan
             Vec3 nose = position().add(modelPoint(0, NOSE_Y, NOSE_Z, 1F));
@@ -1132,6 +1234,32 @@ public class Astrevore extends Monster implements GeoEntity {
             setDeltaMovement(getDeltaMovement().multiply(0.3, 1, 0.3));
         }
         calculateEntityAnimation(true);
+    }
+
+    /**
+     * Esquive (client du cavalier) : grand écart sur le côté avec un tonneau, coup d'aile et jet des
+     * réacteurs vers l'extérieur. Le serveur l'annonce aux autres joueurs pour qu'ils voient le tonneau.
+     */
+    private void startDodge(int dir) {
+        dodgeTicks = DODGE_TICKS;
+        dodgeDir = dir;
+        dodgeCooldown = DODGE_COOLDOWN;
+        startBarrel(dir);
+        skipDodgeSync = true;
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                new com.ultracraft.network.DragonDodgePayload(dir > 0));
+        level().playLocalSound(getX(), getY(), getZ(), SoundEvents.ENDER_DRAGON_FLAP, SoundSource.PLAYERS, 2.5F, 1.4F, false);
+        float yawRad = getYRot() * Mth.DEG_TO_RAD;
+        Vec3 away = new Vec3(Mth.cos(yawRad), 0, Mth.sin(yawRad)).scale(dir * 0.6); // côté opposé à l'esquive
+        for (boolean left : new boolean[] { true, false }) {
+            for (Vec3 p : nozzles(left)) {
+                for (int i = 0; i < 5; i++) {
+                    level().addParticle(com.ultracraft.weapon.ModParticles.JET_FLAME.get(), p.x, p.y, p.z,
+                            away.x + (random.nextDouble() - 0.5) * 0.2, (random.nextDouble() - 0.5) * 0.2,
+                            away.z + (random.nextDouble() - 0.5) * 0.2);
+                }
+            }
+        }
     }
 
     /** Tir demandé par le cavalier : un orbe part d'une aile vers où il regarde. */

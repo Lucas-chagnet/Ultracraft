@@ -34,5 +34,7 @@
   "item.ultracraft.astrevore_scale": "Astrevore Scale",
   "item.ultracraft.astrevore_claws": "Astrevore Claws",
   "item.ultracraft.astrevore_claws.tooltip": "Right click: three claw strikes",
-  "key.ultracraft.dragon_shoot": "Astrevore shot (riding)"
+  "key.ultracraft.dragon_shoot": "Astrevore shot (riding)",
+  "message.ultracraft.dragon_cruise_on": "Cruise: the Astrevore flies on its own (S to stop)",
+  "message.ultracraft.dragon_cruise_off": "Cruise off"
 }
