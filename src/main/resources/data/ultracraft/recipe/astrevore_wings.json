@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "S S",
+    "SES",
+    "S S"
+  ],
+  "key": {
+    "S": { "item": "ultracraft:astrevore_scale" },
+    "E": { "item": "minecraft:elytra" }
+  },
+  "result": {
+    "id": "ultracraft:astrevore_wings",
+    "count": 1
+  }
+}

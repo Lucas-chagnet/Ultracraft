@@ -70,6 +70,14 @@ public class Ultracraft {
             () -> new com.ultracraft.combat.AstrevoreClawsItem(new Item.Properties().stacksTo(1).fireResistant()
                     .rarity(net.minecraft.world.item.Rarity.EPIC)
                     .attributes(com.ultracraft.combat.AstrevoreClawsItem.attributes())));
+    /**
+     * Ailes d'Astrévore (craft : écailles + élytres) : à la place du plastron, on plane comme avec des
+     * élytres et les réacteurs poussent en vol. Dessinées avec les ailes du modèle du dragon.
+     */
+    public static final DeferredItem<com.ultracraft.combat.AstrevoreWingsItem> ASTREVORE_WINGS = ITEMS.register("astrevore_wings",
+            () -> new com.ultracraft.combat.AstrevoreWingsItem(new Item.Properties().stacksTo(1).fireResistant()
+                    .rarity(net.minecraft.world.item.Rarity.EPIC)
+                    .attributes(com.ultracraft.combat.AstrevoreWingsItem.attributes())));
 
     // Creates a creative tab with the id "ultracraft:example_tab" for the example item, that is placed after the combat tab
     public static final DeferredHolder<CreativeModeTab, CreativeModeTab> EXAMPLE_TAB = CREATIVE_MODE_TABS.register("example_tab", () -> CreativeModeTab.builder()
@@ -80,6 +88,7 @@ public class Ultracraft {
                 output.accept(EXAMPLE_ITEM.get());// Add the example item to the tab. For your own tabs, this method is preferred over the event
                 output.accept(ASTREVORE_SCALE.get());
                 output.accept(ASTREVORE_CLAWS.get());
+                output.accept(ASTREVORE_WINGS.get());
             }).build());
 
     // The constructor for the mod class is the first code that is run when your mod is loaded.
@@ -140,6 +149,7 @@ public class Ultracraft {
         }
         if (event.getTabKey() == CreativeModeTabs.COMBAT) {
             event.accept(ASTREVORE_CLAWS);
+            event.accept(ASTREVORE_WINGS);
         }
     }
 

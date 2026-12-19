@@ -25,6 +25,8 @@
   "item.ultracraft.astrevore_scale": "Écaille d'Astrévore",
   "item.ultracraft.astrevore_claws": "Griffes d'Astrévore",
   "item.ultracraft.astrevore_claws.tooltip": "Clic droit : trois coups de griffe",
+  "item.ultracraft.astrevore_wings": "Ailes d'Astrévore",
+  "item.ultracraft.astrevore_wings.tooltip": "Vol de l'Astrévore : avancer pousse, reculer freine, saut bat des ailes, sprint allume les réacteurs",
   "key.ultracraft.dragon_shoot": "Tir de l'Astrévore (chevauché)",
   "message.ultracraft.dragon_cruise_on": "Croisière : l'Astrévore avance tout seul (S pour arrêter)",
   "message.ultracraft.dragon_cruise_off": "Croisière arrêtée"
